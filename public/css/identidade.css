@@ -96,7 +96,7 @@
   .pulso { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 0 color-mix(in oklch, var(--success) 70%, transparent); animation: pulsar 2s ease-out infinite; }
   @keyframes pulsar { 70% { box-shadow: 0 0 0 8px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
   .fila-numero { display: flex; align-items: baseline; gap: var(--s-2); }
-  .sem-entrada, .sem-entrada > *, .sem-entrada .bento > *, .sem-entrada .exp-cartao, .sem-entrada button.pessoa, .sem-entrada .barra > span, .sem-entrada .semana-barra, .sem-entrada .spark { animation: none !important; }
+  .sem-entrada tbody tr, .sem-entrada .equipe-grade > *, .sem-entrada .abas + div > *, .sem-entrada, .sem-entrada > *, .sem-entrada .bento > *, .sem-entrada .exp-cartao, .sem-entrada button.pessoa, .sem-entrada .barra > span, .sem-entrada .semana-barra, .sem-entrada .spark { animation: none !important; }
 
   /* avisos continuam visíveis por cima da câmera */
   body.scan-aberto .feedback, body.scan-aberto .toasts { z-index: 210; }
@@ -187,11 +187,98 @@
   }
 }
 
+/* ------------------------------------------------ avisos (toasts) ------------------------------------------------ */
+@layer components {
+  .toast { position: relative; overflow: hidden; display: flex; align-items: center; gap: var(--s-3); min-width: min(300px, 100%); padding: var(--s-3) var(--s-3) calc(var(--s-3) + 3px) var(--s-3); animation: aviso-entra 0.42s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+  .toast.saindo { animation: aviso-sai 0.22s var(--ease) forwards; }
+  @keyframes aviso-entra { from { opacity: 0; transform: translateX(48px) scale(0.94); } }
+  @keyframes aviso-sai { to { opacity: 0; transform: translateX(60px) scale(0.96); } }
+  .toast-icone { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--info); background: color-mix(in oklch, var(--info) 18%, transparent); animation: pular 0.5s 0.12s var(--ease) backwards; }
+  .toast.ok .toast-icone { color: var(--success); background: color-mix(in oklch, var(--success) 18%, transparent); }
+  .toast.erro .toast-icone { color: var(--danger); background: color-mix(in oklch, var(--danger) 18%, transparent); }
+  .toast.aviso .toast-icone { color: var(--warning); background: color-mix(in oklch, var(--warning) 18%, transparent); }
+  .toast.erro { animation: aviso-entra 0.42s cubic-bezier(0.2, 1.3, 0.4, 1) both, tremer 0.4s 0.42s var(--ease); }
+  .toast.erro.saindo { animation: aviso-sai 0.22s var(--ease) forwards; }
+  /* endereços longos (URL do webhook) quebram em vez de alargar a tela */
+  .campo code.quebra { min-width: 0; overflow-wrap: anywhere; }
+  .toast-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .toast-conta { flex: none; font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: color-mix(in oklch, var(--text) 14%, transparent); animation: pular 0.35s var(--ease); }
+  .toast-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+  .toast-x:hover { background: color-mix(in oklch, var(--text) 12%, transparent); color: var(--text); }
+  .toast-tempo { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--info); opacity: 0.7; transform-origin: left; animation: tempo var(--ms, 4500ms) linear forwards; }
+  .toast.ok .toast-tempo { background: var(--success); } .toast.erro .toast-tempo { background: var(--danger); } .toast.aviso .toast-tempo { background: var(--warning); }
+  .toast.pausado .toast-tempo { animation-play-state: paused; }
+  @keyframes tempo { to { transform: scaleX(0); } }
+
+  /* ------------------------------------------------ janelas ------------------------------------------------ */
+  .overlay.saindo { pointer-events: none; animation: fundo-sai 0.19s var(--ease) forwards; }
+  .overlay.saindo .modal { animation: modal-sai 0.19s var(--ease) forwards; }
+  .overlay.saindo .drawer { animation: gaveta-sai 0.19s var(--ease) forwards; }
+  @keyframes fundo-sai { to { opacity: 0; } }
+  @keyframes modal-sai { to { opacity: 0; transform: translateY(14px) scale(0.96); } }
+  @keyframes gaveta-sai { to { transform: translateX(40px); opacity: 0; } }
+  .modal.alerta { animation: modal-alerta 0.36s cubic-bezier(0.2, 1.35, 0.4, 1) both; text-align: center; }
+  @keyframes modal-alerta { from { opacity: 0; transform: translateY(18px) scale(0.9); } }
+  .modal.alerta .row { justify-content: center; }
+  .selo-alerta { justify-self: center; margin-inline: auto; display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; color: var(--danger); background: color-mix(in oklch, var(--danger) 16%, transparent); animation: pulsar-perigo 1.8s ease-out infinite; }
+  .selo-alerta svg { animation: balancar 0.7s 0.2s var(--ease) backwards; }
+  @keyframes pulsar-perigo { 0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--danger) 55%, transparent); } 70% { box-shadow: 0 0 0 14px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+  @keyframes balancar { 0% { transform: rotate(0) scale(0.4); } 35% { transform: rotate(-16deg) scale(1.1); } 60% { transform: rotate(12deg); } 80% { transform: rotate(-6deg); } }
+  .pessoa-resumo { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-2); background: var(--surface-2); text-align: left; }
+  .consequencias { margin: 0; padding-left: 1.2em; display: grid; gap: var(--s-2); text-align: left; color: var(--muted); }
+  .consequencias li { animation: entrar 0.35s var(--ease) backwards; }
+  .consequencias li:nth-child(2) { animation-delay: 0.08s; } .consequencias li:nth-child(3) { animation-delay: 0.16s; }
+  .excluir-conta label.check { justify-content: center; }
+  .pessoa.saindo { animation: cartao-sai 0.32s var(--ease) forwards; }
+  @keyframes cartao-sai { 30% { transform: scale(1.03); } to { opacity: 0; transform: scale(0.8) translateY(16px); } }
+
+  /* ------------------------------------------------ resposta ao toque ------------------------------------------------ */
+  :where(.btn, .chip, .abas button) { position: relative; }
+  .btn, .chip, .abas button { overflow: hidden; }
+  .onda { position: absolute; left: var(--x); top: var(--y); width: var(--d); height: var(--d); margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2); border-radius: 50%; background: currentColor; opacity: 0.22; pointer-events: none; animation: onda 0.55s ease-out forwards; }
+  @keyframes onda { from { transform: scale(0); } to { transform: scale(1); opacity: 0; } }
+  .chip { transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+  .chip:active { transform: scale(0.95); }
+  .chip[aria-pressed="true"] { animation: pular 0.3s var(--ease); }
+  .btn.carregando, .enviando button[type="submit"]:disabled { cursor: progress; }
+  .btn.carregando::before, .enviando button[type="submit"]:disabled::before { content: ""; flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: girar 0.7s linear infinite; }
+
+  /* ------------------------------------------------ entradas e avisos na tela ------------------------------------------------ */
+  tbody tr { animation: entrar 0.32s var(--ease) backwards; }
+  tbody tr:nth-child(2) { animation-delay: 0.03s; } tbody tr:nth-child(3) { animation-delay: 0.06s; } tbody tr:nth-child(4) { animation-delay: 0.09s; }
+  tbody tr:nth-child(5) { animation-delay: 0.12s; } tbody tr:nth-child(6) { animation-delay: 0.15s; } tbody tr:nth-child(n + 7) { animation-delay: 0.18s; }
+  tbody tr.clicavel { transition: background-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+  tbody tr.clicavel:hover { box-shadow: inset 3px 0 0 var(--accent); }
+  .equipe-grade > * { animation: entrar 0.4s var(--ease) backwards; transition: transform var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+  .equipe-grade > *:nth-child(2) { animation-delay: 0.05s; } .equipe-grade > *:nth-child(3) { animation-delay: 0.1s; } .equipe-grade > *:nth-child(n + 4) { animation-delay: 0.15s; }
+  .equipe-grade > *:hover { transform: translateY(-3px); border-color: color-mix(in oklch, var(--accent) 55%, var(--border)); }
+  .drawer .corpo > * { animation: entrar 0.34s var(--ease) backwards; }
+  .drawer .corpo > *:nth-child(2) { animation-delay: 0.05s; } .drawer .corpo > *:nth-child(3) { animation-delay: 0.1s; } .drawer .corpo > *:nth-child(n + 4) { animation-delay: 0.14s; }
+  .abas button { transition: color var(--dur) var(--ease), border-color 0.25s var(--ease), background-color var(--dur) var(--ease); }
+  .abas button:hover { background-color: color-mix(in oklch, var(--accent) 10%, transparent); }
+  .abas + div > * { animation: entrar 0.3s var(--ease) backwards; }
+  .sugestoes ul:not([hidden]) { animation: abrir 0.16s var(--ease); transform-origin: top; }
+  @keyframes abrir { from { opacity: 0; transform: translateY(-6px) scaleY(0.96); } }
+  [aria-invalid="true"] { animation: tremer 0.4s var(--ease); }
+  p.erro:not(:empty), .campo .erro:not(:empty), .lg-erro:not(:empty) { animation: tremer 0.4s var(--ease); } /* só mensagens de erro, não selos nem avisos */
+  @keyframes tremer { 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
+  .ok-txt[role="status"] { animation: pular 0.4s var(--ease); }
+  @keyframes pular { 0% { transform: scale(0.6); opacity: 0; } 65% { transform: scale(1.08); opacity: 1; } }
+  .vazio > svg { animation: flutuar 3.2s ease-in-out infinite; }
+  @keyframes flutuar { 50% { transform: translateY(-7px); } }
+  .offline:not([hidden]) { animation: abrir 0.3s var(--ease); }
+}
+
 @layer utilities {
   @media (prefers-reduced-motion: reduce) {
     .heroi::after, .semana-barra, .exp-cartao, button.pessoa, .pulso, .passos li.atual .passo-marca, .item-exp.acabou-de-ler, .girando svg { animation: none; }
     .card.ir, .ir-seta, .eu, .semana-dica, .fazer-seta, .pessoa-chip, .nav a.item::after { transition: none; }
     .card.ir:hover, button.pessoa:hover, a.pessoa-chip:hover, .eu:hover { transform: none; }
+  }
+  /* menos movimento: nada se mexe nem espera para aparecer */
+  @media (prefers-reduced-motion: reduce) {
+    .toast, .toast.erro, .toast-icone, .toast-tempo, .toast-conta, .modal.alerta, .selo-alerta, .selo-alerta svg, .consequencias li, .onda, .chip[aria-pressed="true"], tbody tr, .equipe-grade > *, .drawer .corpo > *, .abas + div > *, .sugestoes ul:not([hidden]), [aria-invalid="true"], p.erro:not(:empty), .campo .erro:not(:empty), .lg-erro:not(:empty), .ok-txt[role="status"], .vazio > svg, .offline:not([hidden]) { animation: none; }
+    .equipe-grade > *:hover, .chip:active { transform: none; }
   }
   /* fica em "utilities" para vencer a regra .grow */
   @media (max-width: 760px) { .filtros > div.grow { flex: 1 1 100%; } }

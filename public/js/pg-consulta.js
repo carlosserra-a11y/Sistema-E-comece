@@ -1,6 +1,6 @@
 // Consulta rápida: leia (ou digite) qualquer código — produto, endereço ou lote — e veja onde está e quanto tem.
 import { leitorCamera } from './scanner.js';
-import { h, limpar, api, icone, fmt, badge, qs, tratar, feedback, esqueleto, vazio, tabela, toast } from './core.js';
+import { h, limpar, api, icone, fmt, badge, qs, tratar, feedback, esqueleto, vazio, tabela, pode } from './core.js';
 
 export { leitorCamera } from './scanner.js'; // a leitura por câmera agora vive em scanner.js (tela cheia, com ZXing no iPhone)
 
@@ -22,20 +22,30 @@ export async function renderizar(el, { params }) {
   const entrada = h('input', { type: 'search', class: 'enorme', placeholder: 'Leia ou digite o código', autofocus: true, autocomplete: 'off', inputmode: 'text', 'aria-label': 'Código' });
   const saida = h('div', { class: 'stack' });
   const cam = leitorCamera((c) => consultar(c));
+  let vez = 0; // duas leituras rápidas: só a última é desenhada
   async function consultar(codigo) {
     const c = String(codigo).trim(); if (!c) return;
+    const minha = ++vez;
     limpar(saida).append(esqueleto(3));
     try {
       const r = await api.get(`/api/scan?${qs({ codigo: c })}`);
+      if (minha !== vez) return;
       limpar(saida);
       if (r.tipo === 'DESCONHECIDO') { feedback('erro', 'Código não encontrado'); saida.append(vazio('Não encontrei este código', r.dica, h('span', { class: 'mono' }, r.codigo))); }
       else if (r.tipo === 'PRODUTO') { feedback('ok', 'Produto'); saida.append(h('section', { class: 'card' }, mostrarProduto(r))); }
       else if (r.tipo === 'ENDERECO') {
-        feedback('ok', 'Endereço'); const d = await api.get(`/api/enderecos/${r.endereco.id}`);
+        feedback('ok', 'Endereço');
+        if (!pode('enderecos.ver')) { // sem acesso ao cadastro de endereços: mostra o resumo que a própria leitura trouxe
+          const e = r.endereco;
+          saida.append(h('section', { class: 'card stack' }, h('h2', { class: 'mono' }, e.codigo), h('p', { class: 'muted' }, `${e.zona_nome}${e.bloqueado ? ' · BLOQUEADO' : ''}`), h('p', null, `${fmt.num(e.qtd_total)} unidade(s) de ${fmt.num(e.produtos)} produto(s) neste endereço.`)));
+          entrada.value = ''; return entrada.focus();
+        }
+        const d = await api.get(`/api/enderecos/${r.endereco.id}`);
+        if (minha !== vez) return;
         saida.append(h('section', { class: 'card stack' }, h('h2', { class: 'mono' }, d.codigo), h('p', { class: 'muted' }, `${d.zona_nome}${d.bloqueado ? ' · BLOQUEADO' : ''}${d.cap_itens ? ` · capacidade ${d.cap_itens}` : ''}`),
           d.conteudo.length ? tabela([{ titulo: 'SKU', chave: 'sku' }, { titulo: 'Produto', chave: 'nome' }, { titulo: 'Lote', render: (x) => x.lote ?? '—' }, { titulo: 'Qtd', num: true, chave: 'qtd' }], d.conteudo) : vazio('Endereço vazio')));
       } else if (r.tipo === 'LOTE') { feedback('ok', 'Lote'); saida.append(h('section', { class: 'card' }, h('h2', null, `Lote ${r.lote.codigo}`), h('p', null, `${r.lote.sku} — ${r.lote.nome}`), h('p', { class: 'muted' }, `Validade: ${fmt.data(r.lote.validade)}`))); }
-    } catch (e) { limpar(saida); tratar(e); }
+    } catch (e) { if (minha !== vez) return; limpar(saida); tratar(e); }
     entrada.value = ''; entrada.focus();
   }
   entrada.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); consultar(entrada.value); } });

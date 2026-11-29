@@ -8,7 +8,7 @@ import { T, validar } from '../validate.js';
 import { auditar } from '../security/audit.js';
 import { cifrar, decifrar } from '../security/crypto.js';
 import { hashSenha, verificarSenha, validarPolitica } from '../security/password.js';
-import { normalizarEmail, chaveEmail, mensagemAprovacao } from '../email.js';
+import { normalizarEmail, chaveEmail, mensagemAprovacao, mascararEmail } from '../email.js';
 import { PAPEIS, limparPermissoes } from '../permissoes.js';
 import { criarSessao } from '../http/sessao.js';
 import { chaveLogin, TENTATIVAS_MAX } from './acesso.js';
@@ -154,7 +154,8 @@ export function registrarCadastro(app, { cfg, db, email, log }) {
   });
 
   // ---------------------------------------------------------------- vincular e-mail a uma conta que já existe (conta criada pelo dono)
-  rota('POST', '/api/conta/email', async (ctx) => {
+  // pede a confirmação de quem está usando: trocar o e-mail muda para onde vão os códigos (e, para os donos, quem consegue entrar)
+  rota('POST', '/api/conta/email', { reauth: true }, async (ctx) => {
     exigirEmail();
     limitar(`conta:email:${ctx.user.id}`, 10, HORA, 'Muitos pedidos de código.');
     const { email: bruto } = validar(ctx.corpo, { email: T({ obrig: true, max: 254 }) });
@@ -178,6 +179,12 @@ export function registrarCadastro(app, { cfg, db, email, log }) {
       await db.run('UPDATE users SET email_enc = email_novo_enc, email_hmac = email_novo_hmac, email_verificado = 1, email_novo_enc = NULL, email_novo_hmac = NULL, cod_hash = NULL, cod_expira = NULL, cod_tentativas = 0, cod_enviado_em = NULL WHERE id = ?', u.id);
       await auditar(db, ctx, 'EMAIL_VINCULADO', 'user', u.id);
     });
+    if (u.email_verificado && u.email_enc && u.email_hmac !== u.email_novo_hmac) {
+      // aviso de melhor esforço ao endereço antigo: se a troca não foi da pessoa, ela fica sabendo
+      const novo = mascararEmail(decifrar(cfg.fieldKey, u.email_novo_enc));
+      await email.enviar({ para: decifrar(cfg.fieldKey, u.email_enc), assunto: `Seu e-mail de acesso foi alterado — ${cfg.appName}`, texto: `O e-mail da sua conta no ${cfg.appName} foi alterado para ${novo}.\nSe não foi você, fale agora com um dos donos do sistema.\n` })
+        .catch((x) => log?.warn?.('aviso de troca de e-mail não enviado', { erro: String(x?.message ?? x).slice(0, 120) }));
+    }
     return { vinculado: true };
   });
 

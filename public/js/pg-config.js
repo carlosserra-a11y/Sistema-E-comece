@@ -40,7 +40,7 @@ export async function renderizar(el, { sessao }) {
   const alvoSessoes = h('div');
   const carregarSessoes = () => carregar(alvoSessoes, () => api.get('/api/sessoes'), (d) => alvoSessoes.append(tabela([
     { titulo: 'Dispositivo', render: (s) => h('span', { class: 'quebra' }, `${s.user_agent?.slice(0, 60) || '—'}${s.atual ? ' (esta)' : ''}`) }, { titulo: 'IP', render: (s) => h('span', { class: 'mono' }, s.ip ?? '—') }, { titulo: 'Último uso', render: (s) => fmt.dataHora(s.ultimo_uso) },
-    { titulo: '', render: (s) => (s.atual ? badge('atual', 'ok') : h('button', { class: 'btn pequeno', onclick: async () => { try { await api.del(`/api/sessoes/${s.id}`); carregarSessoes(); } catch (e) { tratar(e); } } }, 'Encerrar')) }], d.sessoes),
+    { titulo: '', render: (s) => (s.atual ? badge('atual', 'ok') : h('button', { class: 'btn pequeno', onclick: async () => { try { await api.del(`/api/sessoes/${s.id}`); toast('Aparelho desconectado.', 'ok'); carregarSessoes(); } catch (e) { tratar(e); } } }, 'Encerrar')) }], d.sessoes),
   d.sessoes.length > 1 ? h('button', { class: 'btn perigo', onclick: async () => { try { const r = await api.post('/api/sessoes/sair-todas'); toast(`${r.revogadas} sessão(ões) encerrada(s).`, 'ok'); carregarSessoes(); } catch (e) { tratar(e); } } }, 'Sair de todos os outros dispositivos') : null));
 
   const podeAud = !!sessao.usuario?.permissoes?.includes('auditoria.ver'); // histórico e verificação: só quem o dono liberou

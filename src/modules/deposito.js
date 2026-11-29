@@ -125,6 +125,7 @@ export function registrarDeposito(app, { db }) {
     const r = await db.run('UPDATE enderecos SET cap_itens = ?, cap_peso_g = ?, bloqueado = ?, motivo_bloqueio = ? WHERE id = ?', d.cap_itens, d.cap_peso_g, d.bloqueado, d.bloqueado ? d.motivo_bloqueio : null, id);
     if (!r.changes) throw naoEncontrado('Endereço');
     await auditar(db, ctx, 'ENDERECO_ALTERADO', 'endereco', id, { bloqueado: d.bloqueado });
+    app.eventos.emit('estoque'); // bloquear/liberar muda o que os anúncios podem vender
     return await db.get(`${SELECT_ENDERECO} WHERE e.id = ?`, id);
   }));
   for (const [acao, ativo] of [['inativar', 0], ['reativar', 1]]) {

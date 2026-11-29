@@ -17,7 +17,8 @@ export function h(tag, props, ...filhos) {
     // estados de acessibilidade precisam do texto "true"/"false" (é o que o CSS e os leitores de tela leem)
     if (k.startsWith('aria-') && typeof v === 'boolean') { el.setAttribute(k, String(v)); continue; }
     if (v === false) continue;
-    if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    if (k === 'onsubmit' && typeof v === 'function') el.addEventListener('submit', semEnvioDuplo(el, v));
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
     else if (k === 'class') el.className = v;
     else if (k === 'value') el.value = v;
     else if (v === true) el.setAttribute(k, '');
@@ -25,6 +26,19 @@ export function h(tag, props, ...filhos) {
   }
   anexar(el, filhos);
   return el;
+}
+/** Um formulário é enviado uma vez por vez: Enter repetido ou toque duplo não grava duas vezes. */
+function semEnvioDuplo(form, enviar) {
+  let emAndamento = false;
+  return (e) => {
+    if (emAndamento) return e.preventDefault();
+    const r = enviar(e);
+    if (!(r instanceof Promise)) return;
+    emAndamento = true; form.classList.add('enviando');
+    const botoes = [...form.querySelectorAll('button[type=submit]:not([disabled])')]; // só os que a tela não desativou por conta própria
+    botoes.forEach((b) => { b.disabled = true; });
+    r.finally(() => { emAndamento = false; form.classList.remove('enviando'); botoes.forEach((b) => { b.disabled = false; }); });
+  };
 }
 export function anexar(el, filhos) {
   for (const f of filhos.flat(Infinity)) {
@@ -123,6 +137,17 @@ export const fmt = {
 export const centavos = (txt) => (String(txt ?? '').trim() === '' ? 0 : lerCentavos(txt) ?? -1);
 export const reais = centavosParaTexto;
 
+// Onda no ponto do toque (a posição vai por variável CSS: a política de segurança não permite estilo inline).
+document.addEventListener('pointerdown', (e) => {
+  const alvo = e.target.closest?.('.btn:not(:disabled), .chip, .abas button');
+  if (!alvo || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const r = alvo.getBoundingClientRect();
+  const onda = h('span', { class: 'onda', 'aria-hidden': 'true' });
+  for (const [nome, valor] of [['--x', e.clientX - r.left], ['--y', e.clientY - r.top], ['--d', Math.max(r.width, r.height) * 2.2]]) onda.style.setProperty(nome, `${valor}px`);
+  alvo.append(onda);
+  setTimeout(() => onda.remove(), 600);
+}, { passive: true });
+
 // ---------- feedback (cor + som + vibração + texto) ----------
 let audio;
 export function bipe(tipo) {
@@ -143,12 +168,35 @@ export function feedback(tipo, texto) {
 }
 
 // ---------- toasts ----------
+const semMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Tira da tela com a animação de saída (CSS `.saindo`); sem animação para quem pediu menos movimento. */
+export function sumir(el, ms = 200) {
+  if (semMovimento()) return el.remove();
+  el.classList.add('saindo'); el.inert = true;
+  setTimeout(() => el.remove(), ms);
+}
+const ICONE_AVISO = { ok: 'check', erro: 'alert', aviso: 'alert', info: 'activity' };
+const MAX_AVISOS = 4;
 let areaToasts;
 export function toast(msg, tipo = 'info', ms = 4500) {
-  areaToasts ??= document.body.appendChild(h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }));
-  const t = h('div', { class: `toast ${tipo}` }, msg);
+  areaToasts ??= document.body.appendChild(h('div', { class: 'toasts', 'aria-live': 'polite' }));
+  const chave = `${tipo}|${msg}`;
+  const igual = [...areaToasts.children].find((x) => x.dataset.chave === chave && !x.classList.contains('saindo'));
+  if (igual) return igual.renovar(); // o mesmo aviso de novo: renova em vez de empilhar
+  let timer = 0; let vezes = 1;
+  const conta = h('span', { class: 'toast-conta', hidden: true });
+  const barra = h('span', { class: 'toast-tempo', 'aria-hidden': 'true' });
+  barra.style.setProperty('--ms', `${ms}ms`);
+  const fechar = () => { clearTimeout(timer); sumir(t, 220); };
+  const contar = () => { clearTimeout(timer); timer = setTimeout(fechar, ms); barra.getAnimations?.().forEach((a) => { a.currentTime = 0; }); };
+  const t = h('div', { class: `toast ${tipo}`, role: tipo === 'erro' ? 'alert' : 'status', onmouseenter: () => { clearTimeout(timer); t.classList.add('pausado'); }, onmouseleave: () => { t.classList.remove('pausado'); contar(); } },
+    h('span', { class: 'toast-icone', 'aria-hidden': 'true' }, icone(ICONE_AVISO[tipo] ?? 'activity', 16)), h('span', { class: 'toast-txt' }, msg), conta,
+    h('button', { class: 'toast-x', type: 'button', 'aria-label': 'Fechar aviso', onclick: fechar }, icone('x', 14)), barra);
+  t.dataset.chave = chave;
+  t.renovar = () => { conta.hidden = false; conta.textContent = `×${++vezes}`; contar(); };
   areaToasts.append(t);
-  setTimeout(() => t.remove(), ms);
+  contar();
+  [...areaToasts.children].filter((x) => !x.classList.contains('saindo')).slice(0, -MAX_AVISOS).forEach((x) => sumir(x, 220));
 }
 export const erroMsg = (e) => (e instanceof ApiError ? e.message : 'Algo deu errado.');
 export const tratar = (e) => { toast(erroMsg(e), 'erro', 7000); };
@@ -157,9 +205,10 @@ export const tratar = (e) => { toast(erroMsg(e), 'erro', 7000); };
 function overlay(classe, conteudo, aoFechar, podeFechar = () => true) {
   const anterior = document.activeElement;
   const ov = h('div', { class: `overlay ${classe}`, onmousedown: (e) => { if (e.target === ov && podeFechar()) fechar(); } }, conteudo);
-  const fechar = () => { ov.remove(); document.removeEventListener('keydown', tecla, true); anterior?.focus?.(); aoFechar?.(); };
+  let fechada = false;
+  const fechar = () => { if (fechada) return; fechada = true; document.removeEventListener('keydown', tecla, true); sumir(ov, 190); anterior?.focus?.(); aoFechar?.(); };
   const tecla = (e) => {
-    if (ov !== [...document.querySelectorAll('.overlay')].at(-1)) return; // só a janela de cima responde ao teclado
+    if (ov !== [...document.querySelectorAll('.overlay:not(.saindo)')].at(-1)) return; // só a janela de cima responde ao teclado
     if (e.key === 'Escape') { e.stopImmediatePropagation(); if (podeFechar()) fechar(); }
     if (e.key === 'Tab') {
       const f = [...ov.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent !== null);
@@ -182,17 +231,18 @@ export function gaveta(titulo, corpo, { aoFechar } = {}) {
   ctl.corpo = corpoEl;
   return ctl;
 }
-export function modal(titulo, corpo, { largo = false, podeFechar } = {}) {
-  const m = h('div', { class: `modal ${largo ? 'largo' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': titulo }, h('h2', null, titulo), corpo);
-  return overlay('centro', m, undefined, podeFechar);
+export function modal(titulo, corpo, { largo = false, podeFechar, aoFechar, classe = '' } = {}) {
+  const m = h('div', { class: `modal ${largo ? 'largo' : ''} ${classe}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': titulo }, h('h2', null, titulo), corpo);
+  return overlay('centro', m, aoFechar, podeFechar);
 }
+export const seloAlerta = (nome = 'alert') => h('span', { class: 'selo-alerta', 'aria-hidden': 'true' }, icone(nome, 28));
 export function confirmar(titulo, texto, { perigo = false, rotulo = 'Confirmar' } = {}) {
   return new Promise((resolve) => {
     let ctl;
-    const fim = (v) => { ctl.fechar(); resolve(v); };
-    ctl = modal(titulo, h('div', { class: 'stack' }, h('p', null, texto), h('div', { class: 'row' },
-      h('button', { class: `btn ${perigo ? 'perigo' : 'primario'}`, autofocus: true, onclick: () => fim(true) }, rotulo),
-      h('button', { class: 'btn', onclick: () => fim(false) }, 'Cancelar'))));
+    const fim = (v) => { resolve(v); ctl.fechar(); };
+    ctl = modal(titulo, h('div', { class: 'stack' }, perigo ? seloAlerta() : null, h('p', null, texto), h('div', { class: 'row' },
+      h('button', { class: `btn ${perigo ? 'perigo' : 'primario'}`, autofocus: !perigo, onclick: () => fim(true) }, rotulo),
+      h('button', { class: 'btn', autofocus: perigo, onclick: () => fim(false) }, 'Cancelar'))), { classe: perigo ? 'alerta' : '', aoFechar: () => resolve(false) }); // Esc ou toque fora = não
   });
 }
 
@@ -269,7 +319,7 @@ export const paginacao = (total, pagina, por, ir) => {
 };
 
 /** Campo de busca com sugestões (combobox acessível). `buscar(texto)` devolve [{id, rotulo, detalhe, dados}]. */
-export function combobox({ rotulo, buscar, aoEscolher, placeholder = '', valorInicial = '', camera = true }) {
+export function combobox({ rotulo, buscar, aoEscolher, aoLimpar, placeholder = '', valorInicial = '', camera = true }) {
   const input = h('input', { type: 'text', autocomplete: 'off', placeholder, role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', value: valorInicial });
   const lista = h('ul', { role: 'listbox', hidden: true });
   let itens = []; let ativo = -1; let escolhido = null;
@@ -280,10 +330,11 @@ export function combobox({ rotulo, buscar, aoEscolher, placeholder = '', valorIn
   };
   let geracao = 0; let timer = 0;
   // Escolher cancela buscas pendentes: sem isso, "digitar + Enter" rápido reabria a lista depois da escolha.
-  const escolher = (it) => { geracao++; clearTimeout(timer); escolhido = it; input.value = it.rotulo; lista.hidden = true; input.setAttribute('aria-expanded', 'false'); aoEscolher(it); };
+  const esquecer = () => { itens = []; ativo = -1; };
+  const escolher = (it) => { geracao++; clearTimeout(timer); esquecer(); escolhido = it; input.value = it.rotulo; lista.hidden = true; input.setAttribute('aria-expanded', 'false'); aoEscolher(it); };
   const marcar = () => [...lista.querySelectorAll('[role=option]')].forEach((b, i) => b.setAttribute('aria-selected', i === ativo));
   input.addEventListener('input', () => {
-    clearTimeout(timer); escolhido = null; const g = ++geracao;
+    clearTimeout(timer); escolhido = null; esquecer(); aoLimpar?.(); const g = ++geracao; // texto mudou: a escolha antiga não vale mais
     timer = setTimeout(async () => { const t = input.value.trim(); if (!t) return mostrar([]); try { const r = await buscar(t); if (g === geracao) mostrar(r); } catch { if (g === geracao) mostrar([]); } }, 200);
   });
   input.addEventListener('keydown', async (e) => {
@@ -293,7 +344,7 @@ export function combobox({ rotulo, buscar, aoEscolher, placeholder = '', valorIn
       e.preventDefault();
       if (itens[ativo]) return escolher(itens[ativo]);
       const t = input.value.trim(); if (!t || escolhido) return;
-      try { const r = await buscar(t); if (r[0]) escolher(r[0]); } catch { /* ignora */ }
+      try { const r = await buscar(t); if (r[0] && input.value.trim() === t) escolher(r[0]); } catch { /* ignora */ }
     } else if (e.key === 'Escape') { lista.hidden = true; }
   });
   input.addEventListener('blur', () => setTimeout(() => { lista.hidden = true; }, 150));
@@ -305,7 +356,7 @@ export function combobox({ rotulo, buscar, aoEscolher, placeholder = '', valorIn
       feedback('erro', 'Código não encontrado'); return false;
     } });
   } }, icone('camera')) : null;
-  return { el: h('div', { class: 'campo' }, rotulo && h('label', null, rotulo), h('div', { class: 'sugestoes' }, h('div', { class: 'com-linha' }, input, botaoCamera), lista)), input, limpar: () => { escolhido = null; input.value = ''; }, get escolhido() { return escolhido; } };
+  return { el: h('div', { class: 'campo' }, rotulo && h('label', null, rotulo), h('div', { class: 'sugestoes' }, h('div', { class: 'com-linha' }, input, botaoCamera), lista)), input, limpar: () => { geracao++; clearTimeout(timer); escolhido = null; esquecer(); input.value = ''; lista.hidden = true; aoLimpar?.(); }, get escolhido() { return escolhido; } };
 }
 export const buscarProdutos = async (t) => (await api.get(`/api/produtos?${qs({ q: t, por_pagina: 8 })}`)).itens.map((p) => ({ id: p.id, rotulo: `${p.sku} — ${p.nome}`, detalhe: `${fmt.num(p.saldo_total)} un`, dados: p }));
 export const buscarEnderecos = async (t) => (await api.get(`/api/enderecos?${qs({ q: t, por_pagina: 8 })}`)).itens.map((e) => ({ id: e.id, rotulo: e.codigo, detalhe: `${e.zona_nome} · ${fmt.num(e.qtd_total)} un`, dados: e }));

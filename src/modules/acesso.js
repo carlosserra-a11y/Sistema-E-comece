@@ -6,7 +6,7 @@ import { hmacHex, decifrar } from '../security/crypto.js';
 import { hashSenha, verificarSenha, verificacaoFalsa, validarPolitica } from '../security/password.js';
 import { normalizarEmail, chaveEmail, mascararEmail, ehDesenvolvedor } from '../email.js';
 import { permissoesDe } from '../permissoes.js';
-import { criarCodigos, espera, VALIDADE_MIN } from './codigos.js';
+import { criarCodigos, codigoPendenteEhDeLogin, espera, VALIDADE_MIN } from './codigos.js';
 import { criarSessao, revogarSessao, cookie, nomesCookie } from '../http/sessao.js';
 
 const LOGIN_RE = /^\d{11}$/;
@@ -38,7 +38,11 @@ export function registrarAcesso(app, { cfg, db, email, log }) {
   const exigeCodigo = (u) => cfg.loginCodigo && email.configurado && !!u.email_verificado && !!u.email_enc;
   const enviarCodigoLogin = async (u) => {
     try { await emitirCodigo(u, decifrar(cfg.fieldKey, u.email_enc), u.nome); }
-    catch (x) { if (x.code !== 'AGUARDE_REENVIO') throw x; /* acabou de ser enviado: o código anterior continua valendo */ }
+    catch (x) {
+      // acabou de ser enviado, ou a cota da hora acabou e ainda há um código válido: ele continua valendo.
+      // Sem isso, quem soubesse o e-mail gastava a cota e impedia o dono de digitar o próprio código.
+      if (x.code !== 'AGUARDE_REENVIO' && !(x.code === 'MUITOS_ENVIOS' && u.cod_hash && u.cod_expira > cfg.agora() && codigoPendenteEhDeLogin(u.id))) throw x;
+    }
   };
   const usuario = async (id) => await db.get('SELECT * FROM users WHERE id = ?', id);
 
@@ -66,7 +70,7 @@ export function registrarAcesso(app, { cfg, db, email, log }) {
       cadastro_disponivel: email.configurado, // sem e-mail configurado, "Criar conta" não aparece
       dominios_email: cfg.email.dominios,
       usuario: u ? {
-        nome: u.nome, papel: u.papel, dono: !!u.dono, desenvolvedor: ehDesenvolvedor(cfg, u), pendente: u.papel === 'pendente' && !u.dono,
+        id: u.id, nome: u.nome, papel: u.papel, dono: !!u.dono, desenvolvedor: ehDesenvolvedor(cfg, u), pendente: u.papel === 'pendente' && !u.dono,
         email: u.email_enc ? mascararEmail(decifrar(cfg.fieldKey, u.email_enc)) : null, email_verificado: !!u.email_verificado,
         permissoes: [...permissoesDe(u)].sort(),
       } : null,
@@ -89,10 +93,11 @@ export function registrarAcesso(app, { cfg, db, email, log }) {
     const ok = user && senhaOk ? await verificarSenha(cfg, senha, user.senha_hash) : await verificacaoFalsa(cfg, senhaOk ? senha : 'x');
     if (!ok) {
       await tx(db, async (db) => {
-        const falhas = (tent?.falhas ?? 0) + 1;
-        const bloq = falhas >= TENTATIVAS_MAX ? t + Math.min(60, 2 ** (falhas - TENTATIVAS_MAX)) * 60_000 : 0;
-        await db.run(`INSERT INTO login_tentativas (chave_hmac, falhas, bloqueado_ate, atualizado_em) VALUES (?,?,?,?)
-          ON CONFLICT (chave_hmac) DO UPDATE SET falhas = excluded.falhas, bloqueado_ate = excluded.bloqueado_ate, atualizado_em = excluded.atualizado_em`, chave, falhas, bloq, t);
+        // a soma é feita pelo banco: tentativas em paralelo não leem o mesmo contador
+        await db.run(`INSERT INTO login_tentativas (chave_hmac, falhas, bloqueado_ate, atualizado_em) VALUES (?,1,0,?)
+          ON CONFLICT (chave_hmac) DO UPDATE SET falhas = login_tentativas.falhas + 1, atualizado_em = excluded.atualizado_em`, chave, t);
+        const falhas = Number((await db.get('SELECT falhas FROM login_tentativas WHERE chave_hmac = ?', chave)).falhas);
+        if (falhas >= TENTATIVAS_MAX) await db.run('UPDATE login_tentativas SET bloqueado_ate = ? WHERE chave_hmac = ?', t + Math.min(60, 2 ** (falhas - TENTATIVAS_MAX)) * 60_000, chave);
         await auditar(db, ctx, 'LOGIN_FALHA', 'login', chave.slice(0, 8), { falhas });
       });
       throw erro(401, 'CREDENCIAIS', id.tipo === 'email' ? 'E-mail ou senha inválidos.' : 'Login ou senha inválidos.');
@@ -183,6 +188,7 @@ export function registrarAcesso(app, { cfg, db, email, log }) {
     }
     await tx(db, async (db) => {
       if (codigo) await db.run('UPDATE users SET cod_hash = NULL, cod_expira = NULL, cod_tentativas = 0, cod_enviado_em = NULL WHERE id = ?', u.id);
+      else await db.run('UPDATE users SET cod_enviado_em = NULL WHERE id = ?', u.id); // confirmou com a senha: o código enviado sozinho não segura o próximo pedido (a cota por hora continua)
       await db.run('UPDATE sessions SET reauth_em = ? WHERE id = ?', cfg.agora(), ctx.sessao.id);
       await auditar(db, ctx, 'REAUTENTICACAO_OK', 'user', ctx.user.id);
     });

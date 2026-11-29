@@ -67,7 +67,7 @@ export function abrirScanner({ titulo = 'Aponte para o código', aoLer, continuo
   function fechar() {
     if (!ativo) return; ativo = false; clearTimeout(timer);
     stream?.getTracks().forEach((t) => t.stop()); stream = null; tela.remove(); document.body.classList.remove('scan-aberto');
-    document.removeEventListener('keydown', tecla, true);
+    document.removeEventListener('keydown', tecla, true); document.removeEventListener('pagina-saiu', fechar);
   }
   const tecla = (e) => { if (e.key === 'Escape') { e.stopPropagation(); fechar(); } };
   async function entregar(codigo) {
@@ -82,6 +82,7 @@ export function abrirScanner({ titulo = 'Aponte para o código', aoLer, continuo
   }
 
   document.body.append(tela); document.body.classList.add('scan-aberto'); document.addEventListener('keydown', tecla, true);
+  document.addEventListener('pagina-saiu', fechar); // trocou de tela ou a sessão caiu: a câmera desliga
   (async () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });

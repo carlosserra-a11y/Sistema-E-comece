@@ -44,18 +44,21 @@ export async function colisao(db, valor, { ignorarProduto = null, ehSku = false 
   return null;
 }
 
-async function inserirCodigo(db, ctx, produtoId, codigo, origem) {
-  let tipo;
+/** Tipo do código de barras digitado; lança erro se o formato não presta. */
+function tipoDoCodigo(codigo) {
   if (/^\d+$/.test(codigo)) {
     const g = validarGtin(codigo);
     if (!g.valido) throw invalido({ codigo: g.motivo }, g.motivo);
-    tipo = g.tipo;
-  } else {
-    if (!CODIGO_LIVRE_RE.test(codigo) || ENDERECO_RE.test(codigo) || codigo.startsWith('LT-')) {
-      throw invalido({ codigo: 'Código livre: 3 a 40 caracteres (A–Z, 0–9, . _ -), sem parecer endereço ou lote.' });
-    }
-    tipo = 'CODE128';
+    return g.tipo;
   }
+  if (!CODIGO_LIVRE_RE.test(codigo) || ENDERECO_RE.test(codigo) || codigo.startsWith('LT-')) {
+    throw invalido({ codigo: 'Código livre: 3 a 40 caracteres (A–Z, 0–9, . _ -), sem parecer endereço ou lote.' });
+  }
+  return 'CODE128';
+}
+
+async function inserirCodigo(db, ctx, produtoId, codigo, origem) {
+  const tipo = tipoDoCodigo(codigo);
   const col = await colisao(db, codigo, { ignorarProduto: produtoId });
   if (col) throw conflito('CODIGO_DUPLICADO', col);
   const tem = (await db.get('SELECT COUNT(*) c FROM codigos_barras WHERE produto_id = ?', produtoId)).c;
@@ -240,19 +243,36 @@ export function registrarCatalogo(app, { cfg, db: dbPrincipal }) {
         };
         const d = validar(bruto, ESPEC);
         if (await db.get('SELECT 1 FROM produtos WHERE sku = ?', d.sku)) throw new Error('SKU já cadastrado (linha ignorada).');
-        return { linha: i + 2, sku: d.sku, nome: d.nome, ok: true, bruto, codigo: reg.codigo_barras || null };
+        // as mesmas regras da gravação, para a prévia não aprovar uma linha que derrubaria a importação inteira
+        if (d.estoque_max && d.estoque_max < d.estoque_min) throw new Error('O máximo não pode ser menor que o mínimo.');
+        const colSku = await colisao(db, d.sku, { ehSku: true });
+        if (colSku) throw new Error(`SKU em conflito: ${colSku}`);
+        const codigo = reg.codigo_barras ? reg.codigo_barras.toUpperCase().replace(/\s+/g, '') : null;
+        if (codigo) {
+          tipoDoCodigo(codigo);
+          const col = await colisao(db, codigo);
+          if (col) throw new Error(col);
+        }
+        return { linha: i + 2, sku: d.sku, nome: d.nome, ok: true, bruto, codigo };
       } catch (e) {
         return { linha: i + 2, sku: reg.sku, nome: reg.nome, ok: false, erro: e.campos ? Object.values(e.campos).join(' ') : e.message };
       }
     };
     const resultado = [];
     for (const [i, cols] of linhas.slice(1).entries()) resultado.push(await processar(cols, i));
-    const vistos = new Set();
-    for (const r of resultado) if (r.ok) { if (vistos.has(r.sku)) { r.ok = false; r.erro = 'SKU repetido na planilha.'; } vistos.add(r.sku); }
+    // SKU ou código já usado numa linha anterior (inclusive em outro formato do mesmo GTIN) recusa a linha seguinte
+    const skus = new Set(); const usados = new Set();
+    for (const r of resultado) {
+      if (!r.ok) continue;
+      if (skus.has(r.sku)) { r.ok = false; r.erro = 'SKU repetido na planilha.'; continue; }
+      const chaves = [r.sku, r.codigo].filter(Boolean).flatMap((v) => variantes(v));
+      if (chaves.some((k) => usados.has(k))) { r.ok = false; r.erro = 'Código de barras repetido na planilha.'; continue; }
+      skus.add(r.sku); for (const k of chaves) usados.add(k);
+    }
     const validos = resultado.filter((r) => r.ok);
     if (confirmar) {
       await tx(db, async (db) => {
-        for (const r of validos) await criarProduto(db, ctx, r.bruto, { codigo: r.codigo ? r.codigo.toUpperCase() : null });
+        for (const r of validos) await criarProduto(db, ctx, r.bruto, { codigo: r.codigo });
         await auditar(db, ctx, 'PRODUTOS_IMPORTADOS', 'produto', null, { total: validos.length });
       });
     }

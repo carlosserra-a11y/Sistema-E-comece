@@ -180,11 +180,11 @@ export async function abaVender(el, { sessao, config }) {
 
   /** Tira o foco do campo em edição para a quantidade, o preço ou o desconto digitados valerem antes de fechar a venda. */
   const confirmarCampo = () => { if (document.activeElement !== busca && document.activeElement?.matches?.('input')) document.activeElement.blur(); };
-  const concluida = (r) => { zerar(); abrirCupom(r.id, { destaque: r.troco_centavos ? h('p', { class: 'troco' }, `Troco: ${fmt.moeda(r.troco_centavos)}`) : null, rotuloFechar: 'Próxima venda', fecharAoLer: true, aoFechar: () => busca.focus() }); verCaixa(); };
+  const concluida = (r) => { zerar(); toast(`Venda nº ${r.id} concluída ✓`, 'ok'); abrirCupom(r.id, { destaque: r.troco_centavos ? h('p', { class: 'troco' }, `Troco: ${fmt.moeda(r.troco_centavos)}`) : null, rotuloFechar: 'Próxima venda', fecharAoLer: true, aoFechar: () => busca.focus() }); verCaixa(); };
 
   function pagar() {
     if (c.pendente) return toast('Há uma venda sem resposta: resolva antes de continuar.', 'aviso');
-    if (document.querySelector('.overlay')) return;
+    if (document.querySelector('.overlay:not(.saindo)')) return;
     confirmarCampo();
     if (!c.itens.length) return;
     if (!caixaAberto) return abrirCaixa();
@@ -230,7 +230,7 @@ export async function abaVender(el, { sessao, config }) {
     const corpo = corpoVenda(); const base = JSON.stringify(corpo);
     if (c.envioOrcamento?.base !== base) { c.envioOrcamento = { base, chave: novaChave() }; salvar(); }
     botaoOrcamento.disabled = true;
-    try { const r = await api.idem('/api/orcamentos', corpo, c.envioOrcamento.chave); zerar(); await abrirCupom(r.id, { rotuloFechar: 'Nova venda' }); }
+    try { const r = await api.idem('/api/orcamentos', corpo, c.envioOrcamento.chave); zerar(); toast(`Orçamento nº ${r.id} salvo.`, 'ok'); await abrirCupom(r.id, { rotuloFechar: 'Nova venda' }); }
     catch (e) { if (e instanceof ApiError && e.status && e.status < 500) { c.envioOrcamento = null; salvar(); } tratar(e); botaoOrcamento.disabled = false; }
   }
 

@@ -1,5 +1,5 @@
 // Abas "Vendas" e "Orçamentos": histórico, detalhe, reimpressão, cancelamento e conclusão de orçamento.
-import { h, limpar, api, carregar, pode, icone, fmt, badge, qs, tratar, toast, tabela, paginacao, gaveta, vazio, confirmar, modal, debounce } from './core.js';
+import { h, limpar, api, carregar, estado, pode, icone, fmt, badge, qs, tratar, toast, tabela, paginacao, gaveta, vazio, confirmar, modal, debounce } from './core.js';
 import { abrirPagamento, pedirDados } from './balcao-pagamento.js';
 import { FORMA, SITUACAO, abrirCupom, botoesCupom, botaoLevouNaHora } from './balcao-cupom.js';
 
@@ -25,7 +25,7 @@ export function abaLista(el, { config, orcamentos, dia }) {
     const acoes = [];
     if (v.status === 'ORCAMENTO' && pode('vendas.registrar')) {
       acoes.push(h('button', { class: 'btn primario', type: 'button', onclick: () => concluir(v, atualizar) }, 'Receber e concluir'),
-        h('button', { class: 'btn perigo', type: 'button', onclick: async () => { if (!await confirmar('Descartar orçamento?', 'Ele sai da lista de orçamentos em aberto.', { perigo: true, rotulo: 'Descartar' })) return; try { await api.post(`/api/vendas/${v.id}/descartar`); toast('Orçamento descartado.', 'ok'); atualizar(); } catch (e) { tratar(e); } } }, 'Descartar'));
+        (v.vendedor_id === estado.usuario?.id || pode('vendas.gerenciar')) && h('button', { class: 'btn perigo', type: 'button', onclick: async () => { if (!await confirmar('Descartar orçamento?', 'Ele sai da lista de orçamentos em aberto.', { perigo: true, rotulo: 'Descartar' })) return; try { await api.post(`/api/vendas/${v.id}/descartar`); toast('Orçamento descartado.', 'ok'); atualizar(); } catch (e) { tratar(e); } } }, 'Descartar'));
     }
     if (v.pode_levar_na_hora) acoes.push(botaoLevouNaHora(v.id, { perguntar: true, aoMarcar: atualizar }));
     if (v.status === 'CONCLUIDA' && pode('vendas.cancelar')) acoes.push(h('button', { class: 'btn perigo', type: 'button', onclick: () => cancelar(v, atualizar) }, 'Cancelar venda'));
@@ -47,14 +47,14 @@ export function abaLista(el, { config, orcamentos, dia }) {
       total: v.valor_centavos, pixAtivo: config.pix_ativo,
       envio: { get dados() { return envio; }, gravar: (d) => { envio = d; } },
       enviar: (pagamentos, chave) => api.idem(`/api/vendas/${v.id}/concluir`, { pagamentos }, chave),
-      aoConcluir: (r) => { atualizar(); abrirCupom(r.id); },
+      aoConcluir: (r) => { atualizar(); toast(`Venda nº ${r.id} concluída ✓`, 'ok'); abrirCupom(r.id); },
     });
   }
 
   function cancelar(v, atualizar) {
     pedirDados(`Cancelar a venda nº ${v.id}?`, 'O estoque volta para os mesmos endereços e a venda sai dos totais. Pede uma confirmação sua.', [['motivo', 'Motivo do cancelamento', 'texto']], 'Cancelar venda', async (d, chave) => {
       const r = await api.idem(`/api/vendas/${v.id}/cancelar`, d, chave);
-      atualizar();
+      atualizar(); toast(`Venda nº ${v.id} cancelada. O estoque voltou.`, 'aviso', 6000);
       let m;
       m = modal('Venda cancelada', h('div', { class: 'stack' },
         r.devolver_dinheiro_centavos > 0 && h('p', { class: 'troco' }, `Devolva ${fmt.moeda(r.devolver_dinheiro_centavos)} em dinheiro.`),

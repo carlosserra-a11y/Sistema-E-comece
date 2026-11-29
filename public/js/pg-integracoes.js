@@ -16,6 +16,7 @@ export async function renderizar(el, { params, sessao }) {
   let aba = 'pedidos';
 
   async function ler() {
+    if (!pode('integracoes.ver')) return desenharAba(null); // quem só vê pedidos: sem o cartão de configuração
     let d; try { d = (await api.get('/api/integracoes')).ml; } catch (e) { return limpar(topo).append(h('p', { class: 'perigo-txt' }, e.message)); }
     limpar(topo).append(cartao(d), configuracao(d));
     desenharAba(d);
@@ -72,7 +73,7 @@ export async function renderizar(el, { params, sessao }) {
   }
 
   function desenharAba(d) {
-    limpar(painel).append(abas([['pedidos', 'Pedidos'], ['anuncios', 'Anúncios'], ['jobs', 'Sincronizações']], aba, (id) => { aba = id; desenharAba(d); }), h('div', { id: 'conteudo-aba' }));
+    limpar(painel).append(abas([['pedidos', 'Pedidos'], ['anuncios', 'Anúncios', 'integracoes.ver'], ['jobs', 'Sincronizações', 'integracoes.ver']], aba, (id) => { aba = id; desenharAba(d); }), h('div', { id: 'conteudo-aba' }));
     const alvo = painel.querySelector('#conteudo-aba');
     ({ pedidos: abaPedidos, anuncios: abaAnuncios, jobs: abaJobs })[aba](alvo, d);
   }
@@ -92,7 +93,7 @@ export async function renderizar(el, { params, sessao }) {
       const m = modal(`Pedido ${p.canal_pedido_id}`, h('div', { class: 'stack' }, h('div', { class: 'row' }, badge(...ST_PEDIDO[p.status]), h('span', { class: 'muted' }, `Comprador ${p.comprador_apelido ?? '—'}${veFin ? ` · ${fmt.moeda(p.total_centavos)}` : ''}`)), p.problema ? h('p', { class: 'perigo-txt' }, p.problema) : null,
         tabela([{ titulo: 'Anúncio', render: (i) => h('span', { class: 'mono' }, i.item_id) }, { titulo: 'SKU do vendedor', render: (i) => i.sku_canal ?? '—' }, { titulo: 'Produto', render: (i) => i.sku_interno ?? badge('sem mapeamento', 'erro') }, { titulo: 'Qtd', num: true, chave: 'qtd' }, { titulo: 'Reserva', render: (i) => (i.reserva ? badge(i.reserva.toLowerCase(), i.reserva === 'ATIVA' ? 'ok' : '') : '—') }], p.itens, { compacta: true }),
         p.status === 'PAGO' && p.itens.every((i) => i.reserva === 'ATIVA') && pode('expedicao.ver') ? h('a', { class: 'btn primario', href: `#/expedicao?pedido=${id}` }, icone('send', 18), 'Separar na Expedição') : null,
-        p.itens.some((i) => i.reserva === 'ATIVA') ? h('button', { class: 'btn', 'data-requer': 'pedidos.gerenciar', onclick: async () => { if (!await confirmar('Marcar como enviado sem a Expedição?', 'O normal é separar e expedir pela tela Expedição, que dá a baixa sozinha. Use isto só se as peças já saíram e a baixa foi feita à mão em Estoque: aqui nada é baixado.', { rotulo: 'Marcar como enviado' })) return; try { await api.post(`/api/pedidos/${id}/enviado`, {}); m.fechar(); toast('Reserva liberada.', 'ok'); } catch (e) { tratar(e); } } }, 'Já dei baixa à mão') : null,
+        p.itens.some((i) => i.reserva === 'ATIVA') ? h('button', { class: 'btn', 'data-requer': 'pedidos.gerenciar', onclick: async () => { if (!await confirmar('Marcar como enviado sem a Expedição?', 'O normal é separar e expedir pela tela Expedição, que dá a baixa sozinha. Use isto só se as peças já saíram e a baixa foi feita à mão em Estoque: aqui nada é baixado.', { rotulo: 'Marcar como enviado' })) return; try { await api.post(`/api/pedidos/${id}/enviado`, {}); m.fechar(); toast('Reserva liberada.', 'ok'); ler(); } catch (e) { tratar(e); } } }, 'Já dei baixa à mão') : null,
         p.status === 'COM_PROBLEMA' ? h('button', { class: 'btn primario', 'data-requer': 'pedidos.gerenciar', onclick: async () => { try { const r = await api.post(`/api/pedidos/${id}/reprocessar`, {}); m.fechar(); toast(r.problema ? `Ainda com problema: ${r.problema}` : 'Pedido reprocessado.', r.problema ? 'aviso' : 'ok', 6000); ler(); } catch (e) { tratar(e); } } }, 'Reprocessar') : null), { largo: true });
     } catch (e) { tratar(e); }
   }
@@ -102,8 +103,8 @@ export async function renderizar(el, { params, sessao }) {
       { titulo: 'SKU', render: (x) => h('strong', { class: 'mono' }, x.sku) }, { titulo: 'Anúncio', render: (x) => h('span', { class: 'mono' }, `${x.item_id}${x.variacao_id ? ` / ${x.variacao_id}` : ''}`) }, { titulo: 'Título', render: (x) => h('span', { class: 'quebra' }, x.titulo ?? '—') },
       { titulo: 'Disponível', num: true, chave: 'disponivel' }, { titulo: 'Enviado', num: true, render: (x) => x.ultima_qtd_enviada ?? '—' },
       { titulo: 'Situação', render: (x) => (x.ultimo_erro ? h('span', { class: 'perigo-txt quebra' }, x.ultimo_erro) : x.sync_ativo ? badge('sincronizando', 'ok') : badge('desligado')) },
-      { titulo: '', render: (x) => h('span', { class: 'row' }, h('button', { class: 'btn pequeno', onclick: async () => { try { await api.put(`/api/anuncios/${x.id}`, { sync_ativo: x.sync_ativo ? 0 : 1 }); alvo.replaceChildren(); ler2(); } catch (e) { tratar(e); } } }, x.sync_ativo ? 'Pausar' : 'Ligar'),
-        h('button', { class: 'btn pequeno fantasma', 'aria-label': `Remover ${x.item_id}`, onclick: async () => { if (await confirmar('Remover mapeamento', `O anúncio ${x.item_id} deixa de receber estoque.`, { perigo: true, rotulo: 'Remover' })) { try { await api.del(`/api/anuncios/${x.id}`); alvo.replaceChildren(); ler2(); } catch (e) { tratar(e); } } } }, icone('trash', 16))) }], d.itens, { compacta: true })
+      { titulo: '', render: (x) => h('span', { class: 'row' }, h('button', { class: 'btn pequeno', 'data-requer': 'integracoes.gerenciar', onclick: async () => { try { await api.put(`/api/anuncios/${x.id}`, { sync_ativo: x.sync_ativo ? 0 : 1 }); alvo.replaceChildren(); ler2(); } catch (e) { tratar(e); } } }, x.sync_ativo ? 'Pausar' : 'Ligar'),
+        h('button', { class: 'btn pequeno fantasma', 'data-requer': 'integracoes.gerenciar', 'aria-label': `Remover ${x.item_id}`, onclick: async () => { if (await confirmar('Remover mapeamento', `O anúncio ${x.item_id} deixa de receber estoque.`, { perigo: true, rotulo: 'Remover' })) { try { await api.del(`/api/anuncios/${x.id}`); alvo.replaceChildren(); ler2(); } catch (e) { tratar(e); } } } }, icone('trash', 16))) }], d.itens, { compacta: true })
       : vazio('Nenhum anúncio mapeado', 'Abra um produto e use a aba "Anúncios ML", ou deixe o SKU do vendedor igual ao SKU daqui: o primeiro pedido mapeia sozinho.')));
     ler2();
   }

@@ -1,5 +1,12 @@
 import { h, campo, centavos, reais } from './core.js';
 
+/** "1.000" é mil, não um. O que não for número inteiro segue como texto, para o servidor recusar mostrando o campo. */
+const inteiro = (texto) => {
+  const t = texto.trim();
+  if (!t) return undefined;
+  return /^-?(\d+|\d{1,3}(\.\d{3})+)$/.test(t) ? Number(t.replaceAll('.', '')) : t;
+};
+
 /**
  * Formulário a partir de uma lista de campos: [chave, rótulo, tipo, opções].
  * tipos: texto | int | moeda | check | select | data | area. `valores()` devolve o corpo pronto para a API.
@@ -28,7 +35,7 @@ export function formulario(campos, inicial = {}, aoEnviar, { rotuloEnviar = 'Sal
     for (const [k, { input, tipo }] of Object.entries(refs)) {
       if (tipo === 'check') out[k] = input.checked ? 1 : 0;
       else if (tipo === 'moeda') out[k] = centavos(input.value);
-      else if (tipo === 'int') out[k] = input.value.trim() === '' ? undefined : Number(input.value);
+      else if (tipo === 'int') out[k] = inteiro(input.value);
       else out[k] = input.value;
     }
     return out;

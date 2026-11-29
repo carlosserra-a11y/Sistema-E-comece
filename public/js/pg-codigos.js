@@ -1,7 +1,7 @@
 // Gerador de códigos de barras: lista os produtos sem código, gera o código interno (um a um ou todos de uma vez) e imprime a etiqueta
 // para colar no produto. Tem também um gerador avulso (qualquer número/texto) só para imprimir. A impressão usa as mesmas regras de
 // etiqueta da tela Etiquetas (uma etiqueta por página, tamanho exato) e vale para impressoras térmicas e comuns.
-import { h, limpar, api, icone, tratar, toast, selecao, campo, entrada, abas, badge, vazio, qs, confirmar, esqueleto, paginacao, debounce } from './core.js';
+import { h, limpar, api, pode, icone, tratar, toast, selecao, campo, entrada, abas, badge, vazio, qs, confirmar, esqueleto, paginacao, debounce } from './core.js';
 
 const FORMATOS = [['50x30', '50 × 30 mm (produto)'], ['40x25', '40 × 25 mm (pequena)'], ['100x50', '100 × 50 mm'], ['100x150', '100 × 150 mm (10×15)']];
 const TIPOS = [['code128', 'Code 128 (letras e números)'], ['ean13', 'EAN-13 (13 dígitos)'], ['ean8', 'EAN-8 (8 dígitos)'], ['upca', 'UPC-A (12 dígitos)']];
@@ -66,6 +66,7 @@ export async function renderizar(el) {
   async function imprimirMarcados() {
     const alvo = linhas.filter((l) => marcados.has(l.id));
     if (!alvo.length) return toast('Marque os produtos que você quer imprimir.', 'aviso');
+    if (!pode('produtos.editar') && alvo.some((l) => !l.codigo)) return toast('Há produtos sem código: peça a quem pode editar produtos para gerar.', 'aviso', 7000);
     try { for (const l of alvo) if (!l.codigo) await gerarUm(l); } catch (e) { return tratar(e); }
     pintarFaltando();
     const urls = alvo.flatMap((l) => Array.from({ length: l.copias }, () => urlProduto(l.id)));
@@ -73,7 +74,7 @@ export async function renderizar(el) {
   }
 
   function linha(l) {
-    const marca = h('input', { type: 'checkbox', checked: marcados.has(l.id), 'aria-label': `Marcar ${l.sku}`, onchange: (e) => { if (e.target.checked) marcados.add(l.id); else marcados.delete(l.id); } });
+    const marca = h('input', { type: 'checkbox', checked: marcados.has(l.id), 'aria-label': `Marcar ${l.sku}`, onchange: (e) => { if (e.target.checked) marcados.add(l.id); else marcados.delete(l.id); pintarFaltando(); } });
     const copias = h('input', { type: 'number', min: 1, max: 999, value: l.copias, class: 'copias', 'aria-label': `Cópias de ${l.sku}`, onchange: (e) => { l.copias = Math.max(1, Number(e.target.value) || 1); } });
     const acao = l.codigo
       ? h('button', { class: 'btn pequeno', onclick: () => imprimir(Array.from({ length: l.copias }, () => urlProduto(l.id))) }, icone('printer', 16), 'Imprimir')

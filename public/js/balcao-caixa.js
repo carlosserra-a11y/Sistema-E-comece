@@ -32,7 +32,7 @@ export function abaCaixa(el) {
     });
   }
   const movimento = (tipo) => pedirDados(tipo === 'SANGRIA' ? 'Sangria (retirar dinheiro)' : 'Suprimento (colocar dinheiro)', tipo === 'SANGRIA' ? 'Registre todo dinheiro que sair da gaveta que não seja troco de venda.' : 'Registre todo dinheiro colocado na gaveta durante o dia.', [['valor_centavos', 'Valor (R$)', 'moeda'], ['motivo', 'Motivo', 'texto']], 'Registrar', async (d, chave) => {
-    await api.idem('/api/caixa/movimento', { tipo, ...d }, chave); toast('Registrado.', 'ok'); recarregar();
+    await api.idem('/api/caixa/movimento', { tipo, ...d }, chave); toast(tipo === 'SANGRIA' ? 'Sangria registrada.' : 'Suprimento registrado.', 'ok'); recarregar();
   });
 
   const lerMeu = () => (pode('vendas.registrar,vendas.cancelar') ? carregar(meu, () => api.get('/api/caixa'), ({ caixa }) => meu.append(h('section', { class: 'card stack' }, h('h2', null, 'Meu caixa'), caixa ? [resumo(caixa),

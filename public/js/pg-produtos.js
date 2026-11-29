@@ -1,4 +1,4 @@
-import { h, limpar, api, carregar, icone, fmt, badge, qs, tratar, toast, tabela, paginacao, gaveta, modal, abas, confirmar, vazio, copiar, svgDataUrl, ApiError, esqueleto } from './core.js';
+import { h, limpar, api, carregar, pode, icone, fmt, badge, qs, tratar, toast, tabela, paginacao, gaveta, modal, abas, confirmar, vazio, copiar, svgDataUrl, ApiError, esqueleto } from './core.js';
 import { formulario } from './form.js';
 
 const UNIDADES = ['UN', 'CX', 'KG', 'PC', 'PAR', 'LT', 'MT'].map((u) => [u, u]);
@@ -90,8 +90,8 @@ export async function renderizar(el, { params, sessao }) {
     painel.append(h('p', { class: 'muted' }, 'O anúncio recebe: disponível − reservas dos pedidos − margem de segurança. O SKU do vendedor no Mercado Livre pode ser igual a este SKU para mapear sozinho no primeiro pedido.'),
       lista.length ? tabela([{ titulo: 'Anúncio', render: (x) => h('span', { class: 'mono' }, `${x.item_id}${x.variacao_id ? ` / ${x.variacao_id}` : ''}`) }, { titulo: 'Disponível', num: true, chave: 'disponivel' }, { titulo: 'Reservado', num: true, chave: 'reservado' }, { titulo: 'Enviado', num: true, render: (x) => x.ultima_qtd_enviada ?? '—' },
         { titulo: 'Situação', render: (x) => (x.ultimo_erro ? h('span', { class: 'perigo-txt quebra' }, x.ultimo_erro) : x.sync_ativo ? badge('sincronizando', 'ok') : badge('desligado')) },
-        { titulo: '', render: (x) => h('button', { class: 'btn pequeno fantasma', 'aria-label': `Remover ${x.item_id}`, onclick: async () => { try { await api.del(`/api/anuncios/${x.id}`); recarregar(); } catch (e) { tratar(e); } } }, icone('trash', 16)) }], lista, { compacta: true }) : vazio('Nenhum anúncio mapeado'),
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, item), vari, h('button', { class: 'btn primario', onclick: async () => { try { await api.post(`/api/produtos/${p.id}/anuncios`, { item_id: item.value, variacao_id: vari.value || undefined }); toast('Anúncio mapeado.', 'ok'); recarregar(); } catch (e) { tratar(e); } } }, 'Mapear')));
+        { titulo: '', render: (x) => h('button', { class: 'btn pequeno fantasma', 'data-requer': 'integracoes.gerenciar', 'aria-label': `Remover ${x.item_id}`, onclick: async () => { if (!await confirmar('Remover mapeamento', `O anúncio ${x.item_id} deixa de receber estoque.`, { perigo: true, rotulo: 'Remover' })) return; try { await api.del(`/api/anuncios/${x.id}`); toast('Anúncio removido.', 'ok'); recarregar(); } catch (e) { tratar(e); } } }, icone('trash', 16)) }], lista, { compacta: true }) : vazio('Nenhum anúncio mapeado'),
+      h('div', { class: 'row', 'data-requer': 'integracoes.gerenciar' }, h('div', { class: 'grow' }, item), vari, h('button', { class: 'btn primario', onclick: async () => { try { await api.post(`/api/produtos/${p.id}/anuncios`, { item_id: item.value, variacao_id: vari.value || undefined }); toast('Anúncio mapeado.', 'ok'); recarregar(); } catch (e) { tratar(e); } } }, 'Mapear')));
   }
 
   function codigosAba(painel, p, recarregar) {
@@ -107,9 +107,9 @@ export async function renderizar(el, { params, sessao }) {
         h('span', { class: 'row' }, !c.principal && h('button', { class: 'btn pequeno', 'data-requer': 'produtos.editar', onclick: async () => { try { await api.post(`/api/produtos/${p.id}/codigos/${c.id}/principal`); recarregar(); } catch (e) { tratar(e); } } }, 'Tornar principal'),
           h('button', { class: 'btn pequeno fantasma', 'data-requer': 'produtos.editar', 'aria-label': `Remover ${c.codigo}`, onclick: async () => { if (await confirmar('Remover código', `Remover ${c.codigo}? A etiqueta já impressa deixa de ser reconhecida.`, { perigo: true, rotulo: 'Remover' })) { try { await api.del(`/api/produtos/${p.id}/codigos/${c.id}`); recarregar(); } catch (e) { tratar(e); } } } }, icone('trash', 16)))))) : vazio('Sem código de barras', 'Cadastre o do fabricante ou gere um código interno para etiquetar.'),
       h('div', { class: 'row' }, h('div', { class: 'grow' }, novoCod), h('button', { class: 'btn', 'data-requer': 'produtos.editar', onclick: async () => { try { await api.post(`/api/produtos/${p.id}/codigos`, { codigo: novoCod.value }); toast('Código adicionado.', 'ok'); recarregar(); } catch (e) { tratar(e); } } }, 'Adicionar')),
-      h('button', { class: 'btn primario', 'data-requer': 'produtos.editar', onclick: async () => { try { const c = await api.post(`/api/produtos/${p.id}/codigos/gerar`); toast(`Código ${c.codigo} gerado.`, 'ok'); recarregar(); } catch (e) { tratar(e); } } }, icone('tag'), 'Gerar código interno (EAN-13)'),
-      h('h3', null, 'Etiqueta'), h('div', { class: 'row' }, fm, h('a', { class: 'btn', href: `#/etiquetas?produto=${p.id}` }, icone('printer'), 'Imprimir / ZPL')), prev);
-    mostrarEtiqueta();
+      h('button', { class: 'btn primario', 'data-requer': 'produtos.editar', onclick: async (ev) => { const botao = ev.currentTarget; botao.disabled = true; try { const c = await api.post(`/api/produtos/${p.id}/codigos/gerar`); toast(`Código ${c.codigo} gerado.`, 'ok'); recarregar(); } catch (e) { tratar(e); botao.disabled = false; } } }, icone('tag'), 'Gerar código interno (EAN-13)'),
+      pode('etiquetas.imprimir') ? [h('h3', null, 'Etiqueta'), h('div', { class: 'row' }, fm, h('a', { class: 'btn', href: `#/etiquetas?produto=${p.id}` }, icone('printer'), 'Imprimir / ZPL')), prev] : null);
+    if (pode('etiquetas.imprimir')) mostrarEtiqueta();
   }
 
   // Importação por planilha com prévia
@@ -121,12 +121,15 @@ export async function renderizar(el, { params, sessao }) {
       h('p', { class: 'muted' }, 'Colunas: sku;nome;marca;categoria;unidade;ncm;custo;preco;peso_g;estoque_min;estoque_max;codigo_barras. Aceita ; ou , e valores como 12,50.'),
       arq, saida), { largo: true });
     arq.addEventListener('change', async () => {
-      texto = await arq.files[0].text(); limpar(saida).append(esqueleto(3));
+      const bytes = await arq.files[0].arrayBuffer();
+      // o Excel no Windows salva em Windows-1252: sem isto os acentos viravam lixo
+      try { texto = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { texto = new TextDecoder('windows-1252').decode(bytes); }
+      limpar(saida).append(esqueleto(3));
       try {
         const r = await api.csv('/api/produtos/importar', texto); limpar(saida);
         saida.append(h('p', null, badge(`${r.validos} válido(s)`, 'ok'), ' ', badge(`${r.com_erro} com erro`, r.com_erro ? 'erro' : 'ok')),
           tabela([{ titulo: 'Linha', chave: 'linha' }, { titulo: 'SKU', chave: 'sku' }, { titulo: 'Produto', chave: 'nome' }, { titulo: 'Situação', render: (x) => (x.ok ? badge('ok', 'ok') : h('span', { class: 'perigo-txt quebra' }, x.erro)) }], r.linhas.slice(0, 200), { compacta: true }),
-          r.validos ? h('button', { class: 'btn primario', onclick: async () => { try { const f = await api.csv('/api/produtos/importar?confirmar=1', texto); m.fechar(); toast(`${f.validos} produto(s) importado(s).`, 'ok'); listar(); } catch (e) { tratar(e); } } }, `Importar ${r.validos} produto(s)`) : null);
+          r.validos ? h('button', { class: 'btn primario', onclick: async (ev) => { const botao = ev.currentTarget; botao.disabled = true; try { const f = await api.csv('/api/produtos/importar?confirmar=1', texto); m.fechar(); toast(`${f.validos} produto(s) importado(s).`, 'ok'); listar(); } catch (e) { tratar(e); botao.disabled = false; } } }, `Importar ${r.validos} produto(s)`) : null);
       } catch (e) { limpar(saida); tratar(e); }
     });
   }

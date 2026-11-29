@@ -12,6 +12,10 @@ export const MAX_ENVIOS_HORA = 5;
 export const HORA = 3_600_000;
 export const espera = (s) => (s >= 90 ? `${Math.ceil(s / 60)} minutos` : `${Math.max(1, s)} segundos`);
 
+// para que serviu o último código de cada pessoa (só na memória; sem saber, tratamos como "não é de entrada")
+const finalidades = new Map();
+export const codigoPendenteEhDeLogin = (id) => finalidades.get(id) === '';
+
 export function criarCodigos({ cfg, db, email, log }) {
   // `finalidade` entra no HMAC: um código pedido para uma coisa não serve para outra
   const codigoHash = (id, codigo, finalidade = '') => hmacHex(cfg.hmacKey, `cod|${finalidade}${id}|${codigo}`);
@@ -35,6 +39,7 @@ export function criarCodigos({ cfg, db, email, log }) {
     const codigo = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
     await db.run('UPDATE users SET cod_hash = ?, cod_expira = ?, cod_tentativas = 0, cod_enviado_em = ?, cod_envios = ?, cod_envios_desde = ? WHERE id = ?',
       codigoHash(u.id, codigo, finalidade), t + minutos * 60_000, t, envios + 1, janelaNova ? t : u.cod_envios_desde, u.id);
+    finalidades.set(u.id, finalidade);
     const corpo = mensagem ? mensagem(codigo, minutos) : mensagemCodigo({ nome: nome?.split(' ')[0], codigo, minutos, appName: cfg.appName });
     const entregas = await Promise.allSettled([].concat(para).map(async (destino) => await email.enviar({ para: destino, ...corpo })));
     const falhas = entregas.filter((r) => r.status === 'rejected');

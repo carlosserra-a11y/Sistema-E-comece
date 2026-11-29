@@ -15,6 +15,7 @@ export async function registrarIntegracoes(app, { cfg, db, log }) {
   const ml = criarClienteML(cfg, { fetchImpl: (...a) => (app.fetchImpl ?? globalThis.fetch)(...a) });
   const emVoo = new Set();
   const travaToken = new Map();
+  const repetir = new Set(); // pedidos que receberam novo aviso enquanto o anterior ainda era processado
   let filaPedidos = Promise.resolve(); let filaEstoque = Promise.resolve(); let timerEstoque = null;
   const sistema = (origem) => ({ agora: cfg.agora, user: null, ip: origem });
 
@@ -48,7 +49,10 @@ export async function registrarIntegracoes(app, { cfg, db, log }) {
         await fecharJob(job, true);
       } catch (e) {
         await fecharJob(job, false, 0, e);
-        if (e instanceof ErroML && [400, 401, 403].includes(e.status)) {
+        const recusado = e instanceof ErroML && [400, 401, 403].includes(e.status);
+        // outra instância pode ter renovado primeiro (o refresh token é de uso único): aí a conta continua boa
+        if (recusado && (await conta()).refresh_token_enc !== c.refresh_token_enc) return;
+        if (recusado) {
           await tx(db, async (db) => {
             await db.run("UPDATE contas_canal SET status = 'REAUTORIZAR', ultimo_erro = ?, ultimo_erro_em = ?, atualizado_em = ? WHERE id = ?", 'Autorização expirada ou revogada: reconecte a conta.', cfg.agora(), cfg.agora(), c.id);
             await auditar(db, sistema('ml'), 'ML_REAUTORIZAR', 'conta', c.id);
@@ -111,10 +115,20 @@ export async function registrarIntegracoes(app, { cfg, db, log }) {
       await db.run('UPDATE webhooks_recebidos SET processado_em = ?, resultado = ? WHERE id = ?', cfg.agora(), x.novo ? 'importado' : 'atualizado', idWh);
       await fecharJob(job, true, 1); await deuCerto(c, 'ultima_sync_pedidos_em'); agendarEstoque();
     } catch (e) {
-      await db.run('UPDATE webhooks_recebidos SET resultado = ? WHERE id = ?', `erro: ${msg(e)}`, idWh); // o polling reconcilia
+      // a linha é encerrada mesmo com erro: pendente para sempre, ela faria o sistema ignorar os próximos avisos deste pedido (ex.: cancelamento)
+      await db.run('UPDATE webhooks_recebidos SET processado_em = ?, resultado = ? WHERE id = ?', cfg.agora(), `erro: ${msg(e)}`, idWh);
       await fecharJob(job, false, 0, e); if (!(e instanceof ErroML && e.codigo === 'DESCONECTADA')) await falhou(c, e);
       throw e;
     }
+  }
+
+  async function receberAviso(c, topico, recurso) {
+    const id = await db.insert('INSERT INTO webhooks_recebidos (conta_id, topico, recurso, recebido_em) VALUES (?,?,?,?)', c.id, topico, recurso, cfg.agora());
+    agendar(async () => {
+      try { await processarWebhook(id); } finally {
+        if (repetir.delete(recurso)) await receberAviso(c, topico, recurso); // o pedido pode ter mudado no meio: busca de novo
+      }
+    });
   }
 
   // ---------- estoque -> anúncios ----------
@@ -132,11 +146,17 @@ export async function registrarIntegracoes(app, { cfg, db, log }) {
       const job = await abrirJob(c, 'ESTOQUE', origem);
       try {
         const maps = await db.all('SELECT m.*, p.ativo AS produto_ativo FROM sku_marketplace m JOIN produtos p ON p.id = m.produto_id WHERE m.conta_id = ? AND m.sync_ativo = 1 ORDER BY m.id', c.id);
+        const quantidades = new Map(); const comEstoque = new Set(); // por anúncio: uma variação zerada não pausa as outras
         for (const m of maps) {
           const d = await disponivelDe(db, m.produto_id, diaDaLoja(cfg.agora()));
-          const qtd = m.produto_ativo ? Math.max(0, d.disponivel - c.margem_seguranca) : 0;
+          const q = m.produto_ativo ? Math.max(0, d.disponivel - c.margem_seguranca) : 0;
+          quantidades.set(m.id, q); if (q > 0) comEstoque.add(m.item_id);
+        }
+        for (const m of maps) {
+          const qtd = quantidades.get(m.id);
           let status = null;
-          if (c.pausar_sem_estoque) status = qtd === 0 ? 'paused' : m.ultimo_status_enviado === 'paused' ? 'active' : null;
+          if (c.pausar_sem_estoque && !comEstoque.has(m.item_id)) status = 'paused';
+          else if (m.ultimo_status_enviado === 'paused' && comEstoque.has(m.item_id)) status = 'active'; // reativa o que o sistema pausou, mesmo com a opção desligada depois
           if (qtd === m.ultima_qtd_enviada && (!status || status === m.ultimo_status_enviado)) { r.ignorados++; continue; }
           try {
             if (qtd !== m.ultima_qtd_enviada) {
@@ -276,11 +296,9 @@ export async function registrarIntegracoes(app, { cfg, db, log }) {
     const topico = typeof b?.topic === 'string' ? b.topic : ''; const recurso = typeof b?.resource === 'string' ? b.resource : '';
     if (!['orders_v2', 'orders'].includes(topico) || !/^\/orders\/\d{1,20}$/.test(recurso) || String(b.user_id ?? '') !== String(c.vendedor_id ?? '')) return { recebido: true, ignorado: true };
     if (c.status !== 'CONECTADA') return { recebido: true, ignorado: true };
-    const pendente = await db.get('SELECT id FROM webhooks_recebidos WHERE conta_id = ? AND recurso = ? AND processado_em IS NULL', c.id, recurso);
-    if (!pendente) {
-      const id = await db.insert('INSERT INTO webhooks_recebidos (conta_id, topico, recurso, recebido_em) VALUES (?,?,?,?)', c.id, topico, recurso, cfg.agora());
-      agendar(async () => await processarWebhook(id));
-    }
+    // pendente há mais de 5 minutos é resto de um processo que caiu: não segura o aviso novo
+    const pendente = await db.get('SELECT id FROM webhooks_recebidos WHERE conta_id = ? AND recurso = ? AND processado_em IS NULL AND recebido_em > ?', c.id, recurso, cfg.agora() - 5 * 60_000);
+    if (pendente) repetir.add(recurso); else await receberAviso(c, topico, recurso);
     return { recebido: true }; // responde na hora (o ML espera 200 rápido); o processamento segue em segundo plano
   });
 
@@ -334,10 +352,11 @@ export async function registrarIntegracoes(app, { cfg, db, log }) {
   /** Agendador de reconciliação (polling). Só o servidor chama; os testes disparam as sincronizações direto. */
   function iniciarAgendador() {
     if (!(cfg.ml.pollMin > 0)) return () => {};
-    const t = setInterval(async () => {
+    // tudo dentro de agendar(): uma falha do banco no relógio não derruba o servidor
+    const t = setInterval(() => agendar(async () => {
       const c = await conta(); if (c.status !== 'CONECTADA') return;
       agendar(() => sincronizarPedidos('POLLING')); agendar(() => sincronizarEstoque('POLLING'));
-    }, cfg.ml.pollMin * 60_000);
+    }), cfg.ml.pollMin * 60_000);
     t.unref(); return () => clearInterval(t);
   }
   return { drenar, sincronizarPedidos, sincronizarEstoque, renovar, iniciarAgendador, saude, agendarEstoque };

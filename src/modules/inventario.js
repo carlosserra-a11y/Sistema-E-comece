@@ -2,11 +2,13 @@ import { tx } from '../db.js';
 import { conflito, erro, invalido, naoEncontrado, paginar } from '../util.js';
 import { B, E, I, ID, T, validar } from '../validate.js';
 import { auditar } from '../security/audit.js';
-import { mover, saldoDe } from './estoque.js';
+import { mover, saldoDe, validarLoteDeEntrada } from './estoque.js';
+import { diaDaLoja } from './vendas-base.js';
 
 const ultimoMov = async (db) => (await db.get('SELECT COALESCE(MAX(id),0) m FROM movimentacoes_estoque')).m;
 
 async function carregar(db, id, { aberto = false } = {}) {
+  if (aberto) await db.travar(`inventario|${id}`); // contar, aprovar e cancelar nunca se atravessam
   const inv = await db.get('SELECT * FROM inventarios WHERE id = ?', id);
   if (!inv) throw naoEncontrado('Inventário');
   if (aberto && inv.status !== 'ABERTO') throw conflito('INVENTARIO_FECHADO', `Este inventário está ${inv.status.toLowerCase()}.`);
@@ -15,7 +17,7 @@ async function carregar(db, id, { aberto = false } = {}) {
 
 export async function criarInventario(db, ctx, bruto) {
   const d = validar(bruto, { tipo: E(['CICLICO', 'GERAL', 'ENDERECOS'], { obrig: true }), nome: T({ max: 80 }), limite: I({ min: 1, max: 200, padrao: 10 }) });
-  const ids = Array.isArray(bruto?.enderecos) ? [...new Set(bruto.enderecos.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : [];
+  const ids = Array.isArray(bruto?.enderecos) ? [...new Set(bruto.enderecos.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= 2_000_000_000))] : [];
   return await tx(db, async (db) => {
     const livres = `e.ativo = 1 AND NOT EXISTS (SELECT 1 FROM inventario_enderecos ie JOIN inventarios i ON i.id = ie.inventario_id WHERE ie.endereco_id = e.id AND i.status = 'ABERTO')`;
     const interessa = `(EXISTS (SELECT 1 FROM saldos_por_endereco s WHERE s.endereco_id = e.id AND s.qtd > 0) OR EXISTS (SELECT 1 FROM produto_picking pk WHERE pk.endereco_id = e.id))`;
@@ -33,7 +35,7 @@ export async function criarInventario(db, ctx, bruto) {
       alvo = (await db.all(`SELECT e.id FROM enderecos e WHERE ${livres} AND ${interessa} ORDER BY e.ultima_contagem_em IS NOT NULL, e.ultima_contagem_em, e.id LIMIT ?`, d.tipo === 'GERAL' ? 2000 : d.limite)).map((r) => r.id);
     }
     if (!alvo.length) throw conflito('SEM_ENDERECOS', 'Nenhum endereço disponível para contar.');
-    const invId = await db.insert('INSERT INTO inventarios (nome, tipo, criado_em, criado_por) VALUES (?,?,?,?)', d.nome ?? `${d.tipo === 'CICLICO' ? 'Cíclico' : d.tipo === 'GERAL' ? 'Geral' : 'Por endereços'} ${new Date(ctx.agora()).toISOString().slice(0, 10)}`, d.tipo, ctx.agora(), ctx.user.id);
+    const invId = await db.insert('INSERT INTO inventarios (nome, tipo, criado_em, criado_por) VALUES (?,?,?,?)', d.nome ?? `${d.tipo === 'CICLICO' ? 'Cíclico' : d.tipo === 'GERAL' ? 'Geral' : 'Por endereços'} ${diaDaLoja(ctx.agora())}`, d.tipo, ctx.agora(), ctx.user.id);
     for (const eid of alvo) {
       await db.run('INSERT INTO inventario_enderecos (inventario_id, endereco_id) VALUES (?,?)', invId, eid);
       await db.run('INSERT INTO inventario_itens (inventario_id, endereco_id, produto_id, lote_id, qtd_sistema) SELECT CAST(? AS INTEGER), endereco_id, produto_id, lote_id, qtd FROM saldos_por_endereco WHERE endereco_id = ? AND qtd > 0', invId, eid);
@@ -48,13 +50,15 @@ export async function contar(db, ctx, invId, bruto) {
   return await tx(db, async (db) => {
     await carregar(db, invId, { aberto: true });
     if (!await db.get('SELECT 1 FROM inventario_enderecos WHERE inventario_id = ? AND endereco_id = ?', invId, d.endereco_id)) throw invalido({ endereco_id: 'Este endereço não faz parte do inventário.' });
-    if (!await db.get('SELECT 1 FROM produtos WHERE id = ?', d.produto_id)) throw naoEncontrado('Produto');
+    const produto = await db.get('SELECT * FROM produtos WHERE id = ?', d.produto_id);
+    if (!produto) throw naoEncontrado('Produto');
     let loteId = d.lote_id;
     if (loteId === undefined) {
       const itens = await db.all('SELECT lote_id FROM inventario_itens WHERE inventario_id = ? AND endereco_id = ? AND produto_id = ?', invId, d.endereco_id, d.produto_id);
       if (itens.length > 1) throw invalido({ lote_id: 'Este produto tem mais de um lote no endereço: escolha o lote.' });
       loteId = itens[0]?.lote_id ?? 0;
     }
+    if (d.qtd > 0 || loteId > 0) await validarLoteDeEntrada(db, produto, loteId, await saldoDe(db, d.produto_id, d.endereco_id, loteId));
     const existe = await db.get('SELECT id FROM inventario_itens WHERE inventario_id = ? AND endereco_id = ? AND produto_id = ? AND lote_id = ?', invId, d.endereco_id, d.produto_id, loteId);
     if (!existe) await db.run('INSERT INTO inventario_itens (inventario_id, endereco_id, produto_id, lote_id, qtd_sistema) VALUES (?,?,?,?,?)', invId, d.endereco_id, d.produto_id, loteId, await saldoDe(db, d.produto_id, d.endereco_id, loteId));
     await db.run('UPDATE inventario_itens SET qtd_contada = ?, contagens = contagens + 1, mov_base = ?, contado_em = ? WHERE inventario_id = ? AND endereco_id = ? AND produto_id = ? AND lote_id = ?', d.qtd, await ultimoMov(db), ctx.agora(), invId, d.endereco_id, d.produto_id, loteId);
@@ -91,6 +95,7 @@ export async function aprovar(db, ctx, invId, { ignorarPendentes = false } = {})
     const pendentes = itens.filter((i) => i.qtd_contada === null);
     if (pendentes.length && !ignorarPendentes) throw conflito('PENDENTES', `Faltam ${pendentes.length} item(ns) a contar. Conte tudo ou aprove ignorando os pendentes.`);
     const contados = itens.filter((i) => i.qtd_contada !== null);
+    for (const pid of [...new Set(contados.map((i) => i.produto_id))].sort((a, b) => a - b)) await db.travar(`venda|produto|${pid}`); // nenhuma venda entre conferir e ajustar
     const conflitos = [];
     for (const i of contados) {
       if (await db.get('SELECT 1 FROM movimentacoes_estoque WHERE id > ? AND produto_id = ? AND endereco_id = ? AND lote_id = ? LIMIT 1', i.mov_base, i.produto_id, i.endereco_id, i.lote_id)) conflitos.push(i);

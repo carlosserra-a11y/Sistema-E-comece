@@ -4,10 +4,10 @@ import { auditar } from '../security/audit.js';
 import { ITEM_RE, ID_RE } from '../integracoes/mercadolivre.js';
 import { diaDaLoja } from './vendas-base.js';
 
-/** Disponível = físico em zonas vendáveis, sem lote vencido, - reservas ATIVAS. Pode ficar negativo (venda acima do estoque): vira problema no pedido. */
+/** Disponível = físico em zonas vendáveis, em endereço ativo e desbloqueado, sem lote vencido, - reservas ATIVAS. Pode ficar negativo (venda acima do estoque): vira problema no pedido. */
 export async function disponivelDe(db, produtoId, hoje = diaDaLoja(Date.now())) {
   const vendavel = (await db.get(`SELECT COALESCE(SUM(s.qtd),0) q FROM saldos_por_endereco s JOIN enderecos e ON e.id = s.endereco_id JOIN zonas z ON z.id = e.zona_id LEFT JOIN lotes l ON l.id = s.lote_id
-    WHERE s.produto_id = ? AND z.vendavel = 1 AND (l.validade IS NULL OR l.validade >= ?)`, produtoId, hoje)).q;
+    WHERE s.produto_id = ? AND z.vendavel = 1 AND e.ativo = 1 AND e.bloqueado = 0 AND (l.validade IS NULL OR l.validade >= ?)`, produtoId, hoje)).q;
   const reservado = (await db.get("SELECT COALESCE(SUM(qtd),0) q FROM reservas WHERE produto_id = ? AND status = 'ATIVA'", produtoId)).q;
   return { vendavel, reservado, disponivel: vendavel - reservado };
 }

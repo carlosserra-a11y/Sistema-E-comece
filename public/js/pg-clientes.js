@@ -22,14 +22,14 @@ export async function renderizar(el) {
   function editar(c) {
     let g;
     const f = formulario(CAMPOS_CLIENTE, { ...c, documento: '' }, async (v) => {
-      try { if (c) await api.put(`/api/clientes/${c.id}`, { ...v, versao: c.versao }); else await api.post('/api/clientes', v); g.fechar(); toast('Salvo.', 'ok'); ler(); }
+      try { if (c) await api.put(`/api/clientes/${c.id}`, { ...v, versao: c.versao }); else await api.post('/api/clientes', v); g.fechar(); toast('Cliente salvo.', 'ok'); ler(); }
       catch (e) { if (e instanceof ApiError && e.campos) f.erros(e.campos); tratar(e); }
     }, { perm: 'clientes.editar' });
     const compras = c?.compras?.length ? h('div', { class: 'stack' }, h('h3', null, 'Últimas compras e orçamentos'), tabela([
       { titulo: 'Nº', num: true, chave: 'id' }, { titulo: 'Quando', render: (v) => fmt.dataHora(v.concluida_em ?? v.criado_em) }, { titulo: 'Total', num: true, render: (v) => fmt.moeda(v.valor_centavos) }, { titulo: 'Situação', render: (v) => badge(...SITUACAO[v.status]) },
     ], c.compras, { compacta: true, aoClicar: (v) => abrirCupom(v.id) })) : null;
     g = gaveta(c ? c.nome : 'Novo cliente', [c?.documento_mascarado ? h('p', { class: 'muted' }, `Documento atual: ${c.documento_mascarado}. Deixe em branco para manter; digite um novo para trocar.`) : null, f.el,
-      c && pode('clientes.editar') ? h('button', { class: `btn ${c.ativo ? 'perigo' : ''}`, type: 'button', onclick: async () => { try { await api.post(`/api/clientes/${c.id}/${c.ativo ? 'inativar' : 'reativar'}`); g.fechar(); ler(); } catch (e) { tratar(e); } } }, c.ativo ? 'Inativar' : 'Reativar') : null,
+      c && pode('clientes.editar') ? h('button', { class: `btn ${c.ativo ? 'perigo' : ''}`, type: 'button', onclick: async () => { try { await api.post(`/api/clientes/${c.id}/${c.ativo ? 'inativar' : 'reativar'}`); g.fechar(); toast(c.ativo ? 'Cliente inativado.' : 'Cliente reativado.', 'ok'); ler(); } catch (e) { tratar(e); } } }, c.ativo ? 'Inativar' : 'Reativar') : null,
       compras]);
   }
   el.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Clientes')), h('button', { class: 'btn primario', 'data-requer': 'clientes.editar', 'data-novo': true, onclick: () => editar(null) }, icone('plus'), 'Novo cliente')), h('div', { class: 'row' }, h('div', { class: 'grow' }, busca), chk), alvo);

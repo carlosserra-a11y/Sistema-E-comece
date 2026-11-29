@@ -36,20 +36,28 @@ const abasDoCelular = () => ABAS_CELULAR.map((n) => PAGINAS.find(([x]) => x === 
 const raiz = document.getElementById('raiz');
 let conteudo; let limparPagina = null; let sessao = null; let geracao = 0;
 /** Desliga o que a tela atual deixou ligado (relógios, câmera, atalhos) e invalida carregamentos em andamento. */
-const encerrarPagina = () => { geracao++; limparPagina?.(); limparPagina = null; };
+const encerrarPagina = () => { geracao++; document.dispatchEvent(new Event('pagina-saiu')); limparPagina?.(); limparPagina = null; };
 
 export const rotaAtual = () => {
   const [, caminho = 'painel', consulta = ''] = /^#\/([a-z]+)(?:\?(.*))?$/.exec(location.hash) ?? [];
   return { nome: caminho, params: new URLSearchParams(consulta) };
 };
-export const ir = (destino) => { location.hash = `#/${destino}`; };
+export const ir = (destino) => {
+  const h = `#/${destino}`;
+  if (location.hash === h) desenharRota(); // repetir a mesma busca também redesenha
+  else location.hash = h;
+};
 
 async function iniciar() {
   try { sessao = await api.get('/api/sessao'); } catch (e) { return limpar(raiz).append(blocoErro(e, iniciar)); }
   estado.csrf = sessao.csrf;
   estado.permissoes = new Set(sessao.usuario?.permissoes ?? []);
+  estado.usuario = sessao.usuario ?? null;
   document.title = sessao.appName;
-  if (!sessao.autenticado) return telaAcesso(raiz, sessao, async () => { estado.csrf = null; await iniciar(); });
+  if (!sessao.autenticado) return telaAcesso(raiz, sessao, async () => {
+    estado.csrf = null; await iniciar();
+    if (sessao?.autenticado && !sessao.usuario?.pendente) toast(`Olá, ${sessao.usuario.nome.split(' ')[0]}! Você entrou no sistema.`, 'ok', 3500);
+  });
   if (sessao.usuario?.pendente) return telaPendente(raiz, sessao, { atualizar: iniciar, sair }); // criou a conta sozinha e o dono ainda não liberou
   montarShell();
   desenharRota();
@@ -115,6 +123,7 @@ async function sair() {
   encerrarPagina();
   try { await api.post('/api/logout'); } catch { /* sessão já encerrada */ }
   estado.csrf = null; await iniciar();
+  toast('Você saiu do sistema.', 'info', 3000);
 }
 
 const TEMAS = ['escuro', 'claro', 'auto', 'contraste'];
@@ -145,17 +154,17 @@ function paleta() {
   const comandos = [
     ...visiveis().map(([n, r, ic]) => ({ rotulo: `Ir para ${r}`, ic, acao: () => ir(n), atalho: '' })),
     ...(pode('vendas.registrar') ? [{ rotulo: 'Nova venda (balcão)', ic: 'cart', acao: () => ir('balcao') }] : []),
-    { rotulo: 'Novo produto', ic: 'plus', acao: () => ir('produtos?novo=1'), atalho: 'N' },
-    { rotulo: 'Receber mercadoria', ic: 'download', acao: () => ir('estoque?op=receber') },
-    { rotulo: 'Ver estoque por produto', ic: 'layers', acao: () => ir('estoque?op=produtos') },
-    { rotulo: 'Transferir / guardar', ic: 'arrows', acao: () => ir('estoque?op=transferir') },
-    { rotulo: 'Nova contagem de estoque', ic: 'clipboard', acao: () => ir('contagem?novo=1') },
-    { rotulo: 'Criar endereços em massa', ic: 'map', acao: () => ir('enderecos?massa=1') },
-    { rotulo: 'Imprimir etiquetas', ic: 'printer', acao: () => ir('etiquetas') },
+    { rotulo: 'Novo produto', ic: 'plus', acao: () => ir('produtos?novo=1'), atalho: 'N', perm: 'produtos.editar' },
+    { perm: 'estoque.operar', rotulo: 'Receber mercadoria', ic: 'download', acao: () => ir('estoque?op=receber') },
+    { perm: 'estoque.ver', rotulo: 'Ver estoque por produto', ic: 'layers', acao: () => ir('estoque?op=produtos') },
+    { perm: 'estoque.operar', rotulo: 'Transferir / guardar', ic: 'arrows', acao: () => ir('estoque?op=transferir') },
+    { perm: 'contagem.operar', rotulo: 'Nova contagem de estoque', ic: 'clipboard', acao: () => ir('contagem?novo=1') },
+    { perm: 'enderecos.gerenciar', rotulo: 'Criar endereços em massa', ic: 'map', acao: () => ir('enderecos?massa=1') },
+    { perm: 'etiquetas.imprimir', rotulo: 'Imprimir etiquetas', ic: 'printer', acao: () => ir('etiquetas') },
     { rotulo: 'Alternar tema', ic: 'moon', acao: alternarTema },
     { rotulo: 'Atalhos de teclado', ic: 'list', acao: atalhos, atalho: '?' },
     { rotulo: 'Sair', ic: 'logout', acao: sair },
-  ];
+  ].filter((c) => pode(c.perm)); // só o que a pessoa consegue fazer
   const entradaP = h('input', { type: 'text', placeholder: 'Digite um comando ou leia um código…', 'aria-label': 'Comando', autocomplete: 'off', autofocus: true });
   const lista = h('div', { class: 'paleta', role: 'listbox' });
   let sel = 0; let vis = [];
@@ -189,7 +198,7 @@ document.addEventListener('keydown', (e) => {
   if (!sessao?.autenticado) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); paleta(); return; }
   const alvo = e.target;
-  if (alvo.closest?.('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.overlay')) return;
+  if (alvo.closest?.('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.overlay:not(.saindo)')) return;
   if (e.key === '/') { e.preventDefault(); document.getElementById('busca-global')?.focus(); }
   else if (e.key === '?') atalhos();
   else if (e.key.toLowerCase() === 'g') esperandoG = Date.now();
@@ -200,7 +209,17 @@ document.addEventListener('keydown', (e) => {
 // Sessão: enquanto a aba estiver aberta ela NÃO expira (dá para ficar horas bipando). A aba avisa o servidor que está viva a cada minuto,
 // ao voltar do segundo plano e quando a internet volta. Fechou a aba ou o navegador: sem esses avisos o servidor encerra a sessão por
 // inatividade (e o cookie de sessão some ao fechar o navegador), e é preciso entrar de novo.
-const baterBatimento = () => { if (sessao?.autenticado) api.get('/api/sessao').catch(() => {}); };
+/** Se em outra aba alguém saiu ou entrou com outra conta, esta tela recarrega: senão a próxima venda sairia no nome errado. */
+const baterBatimento = () => {
+  const antes = sessao;
+  if (!antes?.autenticado) return;
+  api.get('/api/sessao').then((s) => {
+    if (sessao !== antes || (s.autenticado && s.usuario?.id === antes.usuario?.id)) return;
+    sessao = null; encerrarPagina(); document.querySelectorAll('.overlay').forEach((o) => o.remove());
+    toast(s.autenticado ? `Agora quem está usando é ${s.usuario.nome}.` : 'Sua sessão foi encerrada em outra janela.', 'aviso', 8000);
+    iniciar();
+  }).catch(() => {});
+};
 setInterval(baterBatimento, 60_000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') baterBatimento(); });
 window.addEventListener('online', baterBatimento);
@@ -246,7 +265,11 @@ const aplicarRequer = (no) => { if (no.nodeType !== 1) return; if (no.dataset?.r
 new MutationObserver((ms) => ms.forEach((x) => x.addedNodes.forEach(aplicarRequer))).observe(document.body, { childList: true, subtree: true });
 
 window.addEventListener('hashchange', desenharRota);
-window.addEventListener('online', () => document.getElementById('faixa-offline') && (document.getElementById('faixa-offline').hidden = true));
-window.addEventListener('offline', () => document.getElementById('faixa-offline') && (document.getElementById('faixa-offline').hidden = false));
+const faixaOffline = (semRede) => {
+  const faixa = document.getElementById('faixa-offline'); if (faixa) faixa.hidden = !semRede;
+  toast(semRede ? 'Sem conexão com a internet.' : 'Conexão restabelecida.', semRede ? 'aviso' : 'ok', 4000);
+};
+window.addEventListener('online', () => faixaOffline(false));
+window.addEventListener('offline', () => faixaOffline(true));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 iniciar();

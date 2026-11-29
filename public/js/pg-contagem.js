@@ -38,7 +38,12 @@ async function contar(alvo, id, voltar) {
   const entEnd = h('input', { type: 'text', class: 'enorme', placeholder: 'Leia o ENDEREÇO', autocomplete: 'off', 'aria-label': 'Endereço' });
   const entProd = h('input', { type: 'text', class: 'enorme', placeholder: 'Leia o PRODUTO', autocomplete: 'off', 'aria-label': 'Produto', disabled: true });
   const entQtd = h('input', { type: 'number', min: 0, class: 'enorme', placeholder: 'Qtd', inputmode: 'numeric', 'aria-label': 'Quantidade contada', disabled: true });
-  const cam = leitorCamera((c) => { endAtual ? (entProd.value = c, resolverProduto()) : (entEnd.value = c, resolverEndereco()); return false; }, { continuo: true, titulo: 'Contagem: leia o endereço e depois os produtos' });
+  const caixaLote = h('div');
+  // a câmera fecha quando acha o produto, para a pessoa digitar a quantidade; `exigirSaida` impede reler a mesma etiqueta
+  const cam = leitorCamera((c) => { if (endAtual) { entProd.value = c; resolverProduto().then((achou) => { if (achou) cam.parar(); }); } else { entEnd.value = c; resolverEndereco(); } return false; }, { continuo: true, exigirSaida: true, titulo: 'Contagem: leia o endereço e depois os produtos' });
+  const pintarBotoes = () => alvo.querySelectorAll('[data-endereco]').forEach((b) => { b.disabled = !endAtual; });
+  /** Esquece o produto lido: a quantidade digitada nunca vai para outro produto ou endereço. */
+  const limparProduto = () => { sel.produto = null; sel.lote = undefined; limpar(caixaLote); entQtd.value = ''; entQtd.disabled = true; };
   const info = h('p', { class: 'muted', role: 'status' });
   const areaItens = h('div'); const topo = h('div');
 
@@ -57,8 +62,8 @@ async function contar(alvo, id, voltar) {
     try {
       const r = await api.get(`/api/scan?${qs({ codigo: c })}`);
       const e = r.tipo === 'ENDERECO' && inv.enderecos.find((x) => x.endereco_id === r.endereco.id);
-      if (!e) { feedback('erro', r.tipo === 'ENDERECO' ? 'Endereço fora desta contagem' : 'Não é um endereço'); entEnd.select(); return; }
-      endAtual = { id: e.endereco_id, codigo: e.codigo }; feedback('ok', e.codigo); info.textContent = `Contando ${e.codigo}. Leia cada produto e informe a quantidade.`;
+      if (!e) { feedback('erro', r.tipo === 'ENDERECO' ? 'Endereço fora desta contagem' : 'Não é um endereço'); endAtual = null; limparProduto(); entProd.disabled = true; pintarBotoes(); entEnd.select(); return; }
+      endAtual = { id: e.endereco_id, codigo: e.codigo }; limparProduto(); pintarBotoes(); feedback('ok', e.codigo); info.textContent = `Contando ${e.codigo}. Leia cada produto e informe a quantidade.`;
       entProd.disabled = false; entProd.value = ''; entProd.focus(); ler();
     } catch (e) { tratar(e); }
   }
@@ -66,35 +71,42 @@ async function contar(alvo, id, voltar) {
     const c = entProd.value.trim(); if (!c) return;
     try {
       const r = await api.get(`/api/scan?${qs({ codigo: c })}`);
-      if (r.tipo !== 'PRODUTO') { feedback('erro', 'Código de produto não reconhecido'); entProd.select(); return; }
-      sel.produto = r.produto; feedback('ok', r.produto.sku); info.textContent = `${r.produto.sku} — ${r.produto.nome}. Informe a quantidade encontrada.`; entQtd.disabled = false; entQtd.value = ''; entQtd.focus();
+      if (r.tipo !== 'PRODUTO') { limparProduto(); feedback('erro', 'Código de produto não reconhecido'); entProd.select(); return false; }
+      limparProduto();
+      const doProduto = inv.itens.filter((x) => x.endereco_id === endAtual.id && x.produto_id === r.produto.id);
+      if (doProduto.length > 1) {
+        const escolha = selecao([['', 'Escolha o lote'], ...doProduto.map((x) => [x.lote_id, x.lote ?? 'sem lote'])], '', { onchange: () => { sel.lote = escolha.value === '' ? undefined : Number(escolha.value); } });
+        caixaLote.append(campo('Lote', escolha));
+      }
+      sel.produto = r.produto; feedback('ok', r.produto.sku); info.textContent = `${r.produto.sku} — ${r.produto.nome}. Informe a quantidade encontrada.`; entQtd.disabled = false; entQtd.value = ''; entQtd.focus(); return true;
     } catch (e) { tratar(e); }
   }
   async function confirmarQtd() {
     if (!endAtual || !sel.produto || entQtd.value === '') return;
     try {
-      const r = await api.post(`/api/inventarios/${id}/contar`, { endereco_id: endAtual.id, produto_id: sel.produto.id, qtd: Number(entQtd.value) });
+      const r = await api.post(`/api/inventarios/${id}/contar`, { endereco_id: endAtual.id, produto_id: sel.produto.id, lote_id: sel.lote, qtd: Number(entQtd.value) });
       feedback(r.diferenca === 0 ? 'ok' : 'erro', r.diferenca === 0 ? 'Confere ✓' : `Diferença ${r.diferenca > 0 ? '+' : ''}${r.diferenca}`);
-      sel.produto = null; entProd.value = ''; entQtd.value = ''; entQtd.disabled = true; entProd.focus(); info.textContent = 'Próximo produto, ou conclua o endereço.'; ler();
+      limparProduto(); entProd.value = ''; entProd.focus(); info.textContent = 'Próximo produto, ou conclua o endereço.'; ler();
     } catch (e) { feedback('erro', e.message); tratar(e); }
   }
   entEnd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); resolverEndereco(); } });
   entProd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); resolverProduto(); } });
+  entProd.addEventListener('input', () => { if (sel.produto) limparProduto(); });
   entQtd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); confirmarQtd(); } });
 
   const acoes = () => h('div', { class: 'row' },
-    h('button', { class: 'btn', disabled: !endAtual, onclick: async () => { if (!endAtual) return; if (await confirmar('Endereço vazio', `Confirmar que ${endAtual.codigo} está fisicamente VAZIO? Os itens ainda não contados ficam com 0.`, { perigo: true, rotulo: 'Está vazio' })) { try { await api.post(`/api/inventarios/${id}/vazio`, { endereco_id: endAtual.id }); feedback('ok', 'Vazio ✓'); ler(); } catch (e) { tratar(e); } } } }, 'Endereço vazio'),
-    h('button', { class: 'btn', disabled: !endAtual, onclick: async () => { try { await api.post(`/api/inventarios/${id}/concluir-endereco`, { endereco_id: endAtual.id }); feedback('ok', `${endAtual.codigo} concluído`); endAtual = null; entEnd.value = ''; entProd.disabled = true; entEnd.focus(); ler(); } catch (e) { tratar(e); } } }, 'Concluir endereço'),
+    h('button', { class: 'btn', 'data-endereco': true, disabled: !endAtual, onclick: async () => { if (!endAtual) return; if (await confirmar('Endereço vazio', `Confirmar que ${endAtual.codigo} está fisicamente VAZIO? Os itens ainda não contados ficam com 0.`, { perigo: true, rotulo: 'Está vazio' })) { try { await api.post(`/api/inventarios/${id}/vazio`, { endereco_id: endAtual.id }); feedback('ok', 'Vazio ✓'); ler(); } catch (e) { tratar(e); } } } }, 'Endereço vazio'),
+    h('button', { class: 'btn', 'data-endereco': true, disabled: !endAtual, onclick: async () => { try { await api.post(`/api/inventarios/${id}/concluir-endereco`, { endereco_id: endAtual.id }); feedback('ok', `${endAtual.codigo} concluído`); endAtual = null; limparProduto(); pintarBotoes(); entEnd.value = ''; entProd.value = ''; entProd.disabled = true; entEnd.focus(); ler(); } catch (e) { tratar(e); } } }, 'Concluir endereço'),
     h('button', { class: 'btn primario', 'data-requer': 'contagem.aprovar', onclick: async () => {
       const pend = inv.resumo.pendentes;
       if (!(await confirmar('Aprovar contagem', `Isso AJUSTA o estoque para o que foi contado (${inv.resumo.divergentes} divergência(s), ${inv.resumo.diferenca_abs} un).${pend ? ` ${pend} item(ns) não contado(s) serão ignorados.` : ''} Pede sua senha de novo.`, { rotulo: 'Aprovar e ajustar' }))) return;
       try { const r = await api.post(`/api/inventarios/${id}/aprovar`, { ignorar_pendentes: pend ? 1 : 0 }); toast(`Aprovada: ${r.ajustes} ajuste(s).`, 'ok', 7000); ler(); render(); } catch (e) { tratar(e); }
     } }, 'Aprovar'),
-    h('button', { class: 'btn perigo', onclick: async () => { if (await confirmar('Cancelar contagem', 'Nada será ajustado.', { perigo: true, rotulo: 'Cancelar contagem' })) { try { await api.post(`/api/inventarios/${id}/cancelar`); voltar(); } catch (e) { tratar(e); } } } }, 'Cancelar'));
+    h('button', { class: 'btn perigo', onclick: async () => { if (await confirmar('Cancelar contagem', 'Nada será ajustado.', { perigo: true, rotulo: 'Cancelar contagem' })) { try { await api.post(`/api/inventarios/${id}/cancelar`); toast('Contagem cancelada. Nada foi ajustado.', 'aviso'); voltar(); } catch (e) { tratar(e); } } } }, 'Cancelar'));
 
   async function render() {
     await ler(); if (!inv) return;
-    limpar(alvo).append(topo, inv.status === 'ABERTO' ? h('section', { class: 'card stack' }, entEnd, entProd, entQtd, h('button', { class: 'btn primario enorme', onclick: confirmarQtd }, 'Confirmar contagem'), info, h('div', { class: 'row' }, cam.botao), cam.caixa, acoes()) : null, areaItens);
+    limpar(alvo).append(topo, inv.status === 'ABERTO' ? h('section', { class: 'card stack' }, entEnd, entProd, caixaLote, entQtd, h('button', { class: 'btn primario enorme', onclick: confirmarQtd }, 'Confirmar contagem'), info, h('div', { class: 'row' }, cam.botao), cam.caixa, acoes()) : null, areaItens);
     entEnd.focus();
   }
   await render();

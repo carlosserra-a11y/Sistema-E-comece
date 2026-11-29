@@ -155,7 +155,6 @@ export function telaAcesso(raiz, sessao, aoEntrar) {
   }
 
   function criar() {
-    definirVoltar(login);
     const nome = entradaLg({ autocomplete: 'name', autofocus: true, maxlength: 80, placeholder: 'Seu nome' });
     const email = entradaLg({ autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: 'false', placeholder: 'seuemail@hotmail.com' });
     const s = senhaLg({ autocomplete: 'new-password' });
@@ -182,12 +181,12 @@ export function telaAcesso(raiz, sessao, aoEntrar) {
         } catch (x) { erro.textContent = msg(x); btn.disabled = false; }
       } }, campoLg('Nome', nome), campoLg('E-mail', email, 'Gmail, Hotmail, Outlook, Yahoo ou iCloud. Confira: é com ele que você vai entrar.'), campoLg('Senha', s.el), medidor(s.input), campoLg('Repita a senha', s2.el), iguais, erro, btn,
       h('p', { class: 'lg-ajuda' }, 'Ao confirmar, um código de liberação vai para o e-mail dos donos do sistema. Peça o código a um deles.')));
+    definirVoltar(login); // depois de montar a tela: no celular o botão Voltar fica dentro dela
   }
 
   /** Tela do código de 6 dígitos. modo 'cadastro' usa o código que os donos receberam; modo 'login' é a 2ª etapa (`email` vem mascarado). */
   function confirmarEmail({ email, senha, enviado, modo = 'cadastro' }) {
     const doLogin = modo === 'login';
-    definirVoltar(async () => { clearInterval(relogio); if (doLogin) await api.post('/api/logout').catch(() => {}); login(); });
     const c = entradaLg({ inputmode: 'numeric', maxlength: 6, autocomplete: 'one-time-code', autofocus: true, placeholder: '000000', class: 'lg-codigo' });
     const erro = h('p', { class: 'lg-erro', role: 'alert' });
     const aviso = h('p', { class: 'lg-aviso', role: 'status' });
@@ -218,6 +217,7 @@ export function telaAcesso(raiz, sessao, aoEntrar) {
         } catch (x) { erro.textContent = msg(x); btn.disabled = false; c.select(); }
       } }, campoLg('Código de 6 dígitos', c, doLogin ? 'Não achou? Olhe a caixa de spam ou promoções.' : 'O código chega no e-mail dos donos, não no seu.'), erro, aviso, btn),
       h('div', { class: 'lg-linha' }, reenviar));
+    definirVoltar(async () => { clearInterval(relogio); if (doLogin) await api.post('/api/logout').catch(() => {}); login(); });
   }
 
   /** Conta criada pelo dono: a senha provisória vale uma vez. Se acabou de digitá-la no login, ela é reaproveitada. */

@@ -21,7 +21,7 @@ const BIPAGENS = "m.user_id IS NOT NULL AND (m.grupo IS NULL OR (m.grupo NOT LIK
 export async function atividade(db, ctx, query) {
   const p = periodo(query, ctx.agora());
   const pid = query.pessoa === undefined || query.pessoa === '' ? null : Number(query.pessoa);
-  if (pid !== null && (!Number.isInteger(pid) || pid < 1)) throw invalido({ pessoa: 'Pessoa inválida.' });
+  if (pid !== null && (!Number.isInteger(pid) || pid < 1 || pid > 2_000_000_000)) throw invalido({ pessoa: 'Pessoa inválida.' });
   const so = (coluna) => (pid ? ` AND ${coluna} = ?` : ''); const arg = pid ? [pid] : []; // filtra a linha do tempo no banco, antes do limite
   const contas = await db.all('SELECT id, nome, dono, email_hmac, ativo, excluido_em FROM users ORDER BY LOWER(nome), id');
   const nomes = new Map(contas.map((u) => [u.id, u.excluido_em ? `${u.nome} (excluída)` : u.nome])); // o histórico mantém o nome

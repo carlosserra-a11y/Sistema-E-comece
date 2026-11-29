@@ -56,8 +56,8 @@ async function abrirSqlite(caminho) {
   });
   const db = montar(travada, 0, async (fn) => {
     await adquirir();
-    raw.exec('BEGIN IMMEDIATE');
-    try { const r = await fn(dentro(0)); raw.exec('COMMIT'); return r; } catch (e) { try { raw.exec('ROLLBACK'); } catch { /* já revertido */ } throw e; } finally { liberar(); }
+    // o BEGIN fica dentro do try: se outro processo segurar o arquivo, a trava interna é devolvida mesmo assim
+    try { raw.exec('BEGIN IMMEDIATE'); const r = await fn(dentro(0)); raw.exec('COMMIT'); return r; } catch (e) { try { raw.exec('ROLLBACK'); } catch { /* já revertido */ } throw e; } finally { liberar(); }
   });
   db.fechar = async () => raw.close();
   return db;

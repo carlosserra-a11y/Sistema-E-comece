@@ -12,6 +12,10 @@ import { carregarSessao, csrfValido, csrfPara, lerCookies, nomesCookie, cookie }
 
 const ID_VALIDO = /^[0-9]{1,9}$/; // até 999.999.999 (cabe em INTEGER)
 const ehChaveDeId = (k) => k === 'id' || k === 'cid' || k.endsWith('_id');
+const semNulo = (v) => v.replaceAll('\0', ''); // o Postgres recusa o byte zero com erro interno
+const decodificar = (v) => {
+  try { return decodeURIComponent(v); } catch { throw erro(400, 'CAMINHO', 'Endereço inválido.'); }
+};
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -81,8 +85,8 @@ export function criarApp({ cfg, db, log }) {
     const r = achadas.find((x) => x.metodo === req.method) ?? (req.method === 'HEAD' ? achadas.find((x) => x.metodo === 'GET') : null);
     if (!r) throw achadas.length ? erro(405, 'METODO', 'Método não permitido.') : erro(404, 'NAO_ENCONTRADO', 'Rota não encontrada.');
     const m = r.re.exec(url.pathname);
-    ctx.params = Object.fromEntries(r.chaves.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
-    ctx.query = Object.fromEntries(url.searchParams);
+    ctx.params = Object.fromEntries(r.chaves.map((k, i) => [k, semNulo(decodificar(m[i + 1]))]));
+    ctx.query = Object.fromEntries([...url.searchParams].map(([k, v]) => [k, semNulo(v)]));
     // Ids na URL precisam caber num inteiro do banco (o Postgres recusa "1.5" ou números enormes com erro interno).
     for (const [k, v] of Object.entries(ctx.params)) if (ehChaveDeId(k) && !ID_VALIDO.test(v)) throw erro(404, 'NAO_ENCONTRADO', 'Registro não encontrado.');
     for (const [k, v] of Object.entries(ctx.query)) if (ehChaveDeId(k) && v !== '' && !ID_VALIDO.test(v)) throw erro(422, 'VALIDACAO', 'Parâmetro inválido.', { [k]: 'Número inteiro inválido.' });
@@ -167,7 +171,7 @@ export function criarApp({ cfg, db, log }) {
 
   function estatico(ctx, url) {
     if (!['GET', 'HEAD'].includes(ctx.req.method)) throw erro(405, 'METODO', 'Método não permitido.');
-    let rel = decodeURIComponent(url.pathname);
+    let rel = decodificar(url.pathname);
     if (rel.includes('\0')) throw erro(400, 'CAMINHO', 'Caminho inválido.');
     // Arquivos/pastas ocultos (.env, .git...) nunca são servidos, nem pelo fallback da SPA.
     if (rel.split('/').some((parte) => parte.startsWith('.'))) throw erro(404, 'NAO_ENCONTRADO', 'Não encontrado.');

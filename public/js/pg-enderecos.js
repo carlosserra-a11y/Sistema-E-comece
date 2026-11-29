@@ -5,6 +5,7 @@ const NIVEIS_ZONA = { RECEBIMENTO: 'Recebimento', PICKING: 'Picking', RESERVA: '
 export async function renderizar(el, { params }) {
   const painel = h('div', { class: 'stack' });
   const deps = await api.get('/api/depositos');
+  if (!location.hash.startsWith('#/enderecos')) return; // a pessoa já foi para outra tela enquanto carregava
   const zonas = deps.flatMap((d) => d.zonas.map((z) => ({ ...z, dep: d.codigo })));
   const trocar = (id) => { limpar(painel); ({ lista, mapa, massa, zonasAba })[id](painel, zonas, deps); };
   const inicial = params.get('massa') && pode('enderecos.gerenciar') ? 'massa' : ['mapa', 'zonasAba'].includes(params.get('aba')) ? params.get('aba') : 'lista';
@@ -35,12 +36,12 @@ function lista(el, zonas) {
     const pc = combobox({ rotulo: 'Produto de picking deste endereço', buscar: buscarProdutos, aoEscolher: async (i) => { try { await api.put(`/api/produtos/${i.id}/picking`, { endereco_id: id }); toast('Picking definido.', 'ok'); ler(); } catch (e) { tratar(e); } }, valorInicial: d.produto_designado ? `${d.produto_designado.sku} — ${d.produto_designado.nome}` : '' });
     limpar(g.corpo).append(h('div', { class: 'row' }, h('h2', { class: 'mono' }, d.codigo), d.bloqueado ? badge('bloqueado', 'erro') : badge(d.zona_nome, 'info')),
       d.conteudo.length ? tabela([{ titulo: 'SKU', chave: 'sku' }, { titulo: 'Produto', render: (x) => h('span', { class: 'quebra' }, x.nome) }, { titulo: 'Lote', render: (x) => x.lote ?? '—' }, { titulo: 'Qtd', num: true, chave: 'qtd' }], d.conteudo, { compacta: true }) : vazio('Endereço vazio'),
-      d.zona_tipo === 'PICKING' ? pc.el : null,
+      d.zona_tipo === 'PICKING' && pode('enderecos.gerenciar') ? pc.el : null,
       h('div', { class: 'cols-2' }, campo('Capacidade (itens, 0 = sem limite)', cap), campo('Capacidade (gramas, 0 = sem limite)', capP)),
       h('label', { class: 'check' }, bloq, 'Bloqueado (cheio / em manutenção)'), campo('Motivo do bloqueio', motivo),
       h('div', { class: 'row' }, h('button', { class: 'btn primario', 'data-requer': 'enderecos.gerenciar', onclick: async () => { try { await api.put(`/api/enderecos/${id}`, { cap_itens: Number(cap.value), cap_peso_g: Number(capP.value), bloqueado: bloq.checked ? 1 : 0, motivo_bloqueio: motivo.value }); toast('Salvo.', 'ok'); g.fechar(); ler(); } catch (e) { tratar(e); } } }, 'Salvar'),
-        h('a', { class: 'btn', href: `#/etiquetas?endereco=${id}` }, icone('printer'), 'Etiqueta'),
-        h('button', { class: 'btn perigo', 'data-requer': 'enderecos.gerenciar', onclick: async () => { if (await confirmar('Inativar endereço', 'O endereço sai de uso. Só é possível se estiver vazio.', { perigo: true, rotulo: 'Inativar' })) { try { await api.post(`/api/enderecos/${id}/inativar`); g.fechar(); ler(); } catch (e) { tratar(e); } } } }, 'Inativar')));
+        h('a', { class: 'btn', 'data-requer': 'etiquetas.imprimir', href: `#/etiquetas?endereco=${id}` }, icone('printer'), 'Etiqueta'),
+        h('button', { class: 'btn perigo', 'data-requer': 'enderecos.gerenciar', onclick: async () => { if (await confirmar('Inativar endereço', 'O endereço sai de uso. Só é possível se estiver vazio.', { perigo: true, rotulo: 'Inativar' })) { try { await api.post(`/api/enderecos/${id}/inativar`); g.fechar(); toast('Endereço inativado.', 'ok'); ler(); } catch (e) { tratar(e); } } } }, 'Inativar')));
   }
 }
 
@@ -53,11 +54,13 @@ function massa(el, zonas) {
   const previa = async () => {
     limpar(saida).append(esqueleto(2));
     try {
-      const r = await api.post('/api/enderecos/lote', corpo(false)); limpar(saida);
+      const pedido = corpo(false); // o botão "Criar" grava exatamente o que a prévia mostrou
+      const r = await api.post('/api/enderecos/lote', pedido); limpar(saida);
       saida.append(h('p', null, badge(`${fmt.num(r.total)} no total`, 'info'), ' ', badge(`${fmt.num(r.novos)} novos`, 'ok'), ' ', badge(`${fmt.num(r.existentes)} já existem`)), h('p', { class: 'mono muted' }, r.amostra.join(' · '), r.novos > 8 ? ' …' : ''),
-        r.novos ? h('button', { class: 'btn primario', onclick: async () => { try { const f = await api.post('/api/enderecos/lote', corpo(true)); toast(`${f.criados} endereço(s) criado(s).`, 'ok'); limpar(saida); } catch (e) { tratar(e); } } }, `Criar ${fmt.num(r.novos)} endereço(s)`) : h('p', { class: 'muted' }, 'Nada novo para criar.'));
+        r.novos ? h('button', { class: 'btn primario', onclick: async (ev) => { const botao = ev.currentTarget; botao.disabled = true; try { const f = await api.post('/api/enderecos/lote', { ...pedido, confirmar: 1 }); toast(`${f.criados} endereço(s) criado(s).`, 'ok'); limpar(saida); } catch (e) { tratar(e); botao.disabled = false; } } }, `Criar ${fmt.num(r.novos)} endereço(s)`) : h('p', { class: 'muted' }, 'Nada novo para criar.'));
     } catch (e) { limpar(saida); tratar(e); }
   };
+  for (const i of [zona, ...Object.values(c)]) i.addEventListener('input', () => limpar(saida)); // mudou um campo: a prévia não vale mais
   el.append(h('section', { class: 'card stack' }, h('h2', null, 'Criar endereços em massa'), h('p', { class: 'muted' }, 'Ex.: Rua 1, prédios 1–10, níveis 1–4, posições 1–6 gera 240 endereços. Você vê a prévia antes de gravar.'), campo('Zona', zona),
     h('div', { class: 'cols-2' }, campo('Rua de', c.rua_de), campo('Rua até', c.rua_ate), campo('Prédio de', c.predio_de), campo('Prédio até', c.predio_ate), campo('Nível de', c.nivel_de), campo('Nível até', c.nivel_ate), campo('Posição de', c.pos_de), campo('Posição até', c.pos_ate)),
     campo('Capacidade por endereço (itens, 0 = sem limite)', c.cap_itens), h('button', { class: 'btn', onclick: previa }, 'Ver prévia'), saida));

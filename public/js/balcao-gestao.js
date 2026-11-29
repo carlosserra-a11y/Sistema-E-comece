@@ -42,10 +42,10 @@ export function abaServicos(el) {
   function editar(s) {
     let g;
     const f = formulario(CAMPOS_SERVICO, s ?? {}, async (v) => {
-      try { if (s) await api.put(`/api/servicos/${s.id}`, { ...v, versao: s.versao }); else await api.post('/api/servicos', v); g.fechar(); toast('Salvo.', 'ok'); ler(); }
+      try { if (s) await api.put(`/api/servicos/${s.id}`, { ...v, versao: s.versao }); else await api.post('/api/servicos', v); g.fechar(); toast('Serviço salvo.', 'ok'); ler(); }
       catch (e) { if (e instanceof ApiError && e.campos) f.erros(e.campos); tratar(e); }
     });
-    g = gaveta(s ? s.nome : 'Novo serviço', [f.el, s ? h('button', { class: `btn ${s.ativo ? 'perigo' : ''}`, type: 'button', onclick: async () => { try { await api.post(`/api/servicos/${s.id}/${s.ativo ? 'inativar' : 'reativar'}`); g.fechar(); ler(); } catch (e) { tratar(e); } } }, s.ativo ? 'Inativar' : 'Reativar') : null]);
+    g = gaveta(s ? s.nome : 'Novo serviço', [f.el, s ? h('button', { class: `btn ${s.ativo ? 'perigo' : ''}`, type: 'button', onclick: async () => { try { await api.post(`/api/servicos/${s.id}/${s.ativo ? 'inativar' : 'reativar'}`); g.fechar(); toast(s.ativo ? 'Serviço inativado.' : 'Serviço reativado.', 'ok'); ler(); } catch (e) { tratar(e); } } }, s.ativo ? 'Inativar' : 'Reativar') : null]);
   }
   el.append(h('div', { class: 'row' }, h('button', { class: 'btn primario', type: 'button', 'data-novo': true, onclick: () => editar(null) }, icone('plus'), 'Novo serviço'),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => { ativo = e.target.checked ? '0' : '1'; ler(); } }), 'Mostrar inativos')), alvo);

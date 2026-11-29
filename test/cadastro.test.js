@@ -269,6 +269,8 @@ test('conta criada pelo dono pode vincular um e-mail (com código) e entrar por 
 
   const { c: ana } = await cadastrar(sis);
   await confirmar(ana, liberacao(sis));
+  assert.equal((await ana.post('/api/conta/email', { email: meu })).erro.code, 'REAUTENTICACAO', 'trocar e-mail pede confirmação de quem está usando');
+  assert.equal((await ana.post('/api/reautenticar', { senha: SENHA })).status, 200);
   assert.equal((await ana.post('/api/conta/email', { email: meu })).status, 409, 'e-mail de outra conta');
 
   const t = await dono.post('/api/email/testar', { para: meu });

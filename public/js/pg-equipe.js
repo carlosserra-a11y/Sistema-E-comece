@@ -1,6 +1,6 @@
 // Equipe e permissões: só dono ou desenvolvedor entra aqui. Ele cadastra pessoas, escolhe o que cada uma pode fazer (inclusive o financeiro) e pode
 // desativar ou redefinir a senha, e libera o acesso de quem criou a conta sozinho pelo e-mail. Tudo é conferido de novo no servidor; esta tela é só o painel de controle.
-import { h, limpar, api, carregar, icone, badge, toast, tratar, gaveta, modal, confirmar, campo, copiar, fmt, vazio } from './core.js';
+import { h, limpar, api, carregar, icone, badge, toast, tratar, gaveta, modal, confirmar, campo, copiar, fmt, vazio, avatar, seloAlerta, sumir } from './core.js';
 
 const formatarLogin = (l) => (l ? `${l.slice(0, 3)}.${l.slice(3, 6)}.${l.slice(6, 9)}-${l.slice(9)}` : '—');
 
@@ -40,7 +40,7 @@ export async function renderizar(el) {
         : h('button', { class: 'btn pequeno', onclick: () => agir(u, 'reativar', 'Reativar acesso?', `${u.nome} volta a poder entrar com a senha que já tinha.`) }, 'Reativar'),
       botaoExcluir(),
     ];
-    return h('section', { class: `card pessoa ${u.ativo ? '' : 'inativa'}` },
+    return h('section', { class: `card pessoa ${u.ativo ? '' : 'inativa'}`, 'data-pessoa': u.id },
       h('div', { class: 'row' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, u.nome.slice(0, 1).toUpperCase()), h('div', { class: 'grow' }, h('strong', null, u.nome), h('div', { class: 'muted' }, rotuloPapel(u)))),
       h('div', { class: 'chips' }, u.dono ? badge('Acesso total', 'info') : u.pendente ? badge(semCodigo ? 'Aguardando o código' : 'Aguardando liberação', 'aviso') : badge(u.ativo ? 'Ativo' : 'Desativado', u.ativo ? 'ok' : 'erro'),
         !u.pendente && badge(temFin(u) ? 'Vê o financeiro' : 'Sem financeiro', temFin(u) ? 'aviso' : ''), u.email ? badge(u.email_verificado ? 'E-mail confirmado' : 'E-mail não confirmado', u.email_verificado ? 'ok' : 'aviso') : u.trocar_senha ? badge('Aguardando 1º acesso', 'aviso') : null),
@@ -52,14 +52,37 @@ export async function renderizar(el) {
     if (!await confirmar(titulo, texto, { perigo: acao === 'desativar', rotulo: 'Confirmar' })) return;
     try {
       const r = await api.post(`/api/equipe/${u.id}/${acao}`, {});
-      if (mostrar) mostrarCredenciais(r, 'Nova senha provisória'); else toast('Feito.', 'ok');
+      if (mostrar) { mostrarCredenciais(r, 'Nova senha provisória'); toast(`Senha de ${u.nome} redefinida.`, 'ok'); }
+      else toast(acao === 'desativar' ? `Acesso de ${u.nome} desativado.` : `${u.nome} pode entrar de novo.`, acao === 'desativar' ? 'aviso' : 'ok');
       listar();
     } catch (e) { tratar(e); }
   }
 
-  async function excluir(u) {
-    if (!await confirmar(`Excluir a conta de ${u.nome}?`, `${u.nome} sai da equipe, é desconectada e o login, o e-mail e a senha são apagados. Não dá para desfazer. O nome continua no histórico de vendas, caixa e estoque.`, { perigo: true, rotulo: 'Excluir conta' })) return;
-    try { await api.post(`/api/equipe/${u.id}/excluir`, {}); toast('Conta excluída.', 'ok'); listar(); } catch (e) { tratar(e); }
+  /** Modal próprio para excluir: mostra quem é, o que acontece e só libera o botão depois do "entendo". O foco começa no Cancelar. */
+  function excluir(u) {
+    let m;
+    const entendi = h('input', { type: 'checkbox', onchange: () => { botao.disabled = !entendi.checked; } });
+    const erro = h('p', { class: 'erro', role: 'alert' });
+    const botao = h('button', { class: 'btn perigo', type: 'submit', disabled: true }, icone('trash', 16), 'Sim, excluir conta');
+    const cancelar = h('button', { class: 'btn', type: 'button', autofocus: true, onclick: () => m.fechar() }, 'Cancelar');
+    const form = h('form', { class: 'stack excluir-conta', onsubmit: async (e) => {
+      e.preventDefault(); if (!entendi.checked) return;
+      erro.textContent = ''; botao.disabled = true; botao.classList.add('carregando');
+      try {
+        await api.post(`/api/equipe/${u.id}/excluir`, {});
+        m.fechar(); toast(`Conta de ${u.nome} excluída.`, 'ok', 6000);
+        const cartaoDela = alvo.querySelector(`[data-pessoa="${u.id}"]`);
+        if (cartaoDela) { sumir(cartaoDela, 320); await new Promise((r) => setTimeout(r, 340)); }
+        listar();
+      } catch (x) { erro.textContent = x.message; botao.disabled = false; } finally { botao.classList.remove('carregando'); }
+    } },
+    seloAlerta('trash'),
+    h('div', { class: 'pessoa-resumo' }, avatar(u.nome), h('div', { class: 'grow' }, h('strong', null, u.nome), h('div', { class: 'muted quebra' }, [rotuloPapel(u), u.email].filter(Boolean).join(' · ')))),
+    h('p', null, h('strong', null, 'Você quer mesmo excluir esta conta?')),
+    h('ul', { class: 'consequencias' }, h('li', null, `${u.nome} é desconectada de todos os aparelhos agora.`), h('li', null, 'O login, o e-mail e a senha são apagados. Não dá para desfazer.'), h('li', null, 'O nome continua no histórico de vendas, caixa e estoque.')),
+    h('label', { class: 'check' }, entendi, 'Entendo que isto não pode ser desfeito'), erro,
+    h('div', { class: 'row' }, botao, cancelar));
+    m = modal('Excluir conta', form, { classe: 'alerta' });
   }
 
   function editar(u) {

@@ -5,7 +5,7 @@ const FORMATOS = [['50x30', '50 × 30 mm (produto)'], ['40x25', '40 × 25 mm (pe
 export async function renderizar(el, { params }) {
   const itens = []; // { tipo, id, rotulo, copias }
   let formato = '50x30'; let gerar = true;
-  const lista = h('div', { class: 'stack' }); const previa = h('div', { class: 'etiquetas' }); const aviso = h('p', { class: 'aviso muted', role: 'status' });
+  const lista = h('div', { class: 'stack' }); const previa = h('div', { class: 'etiquetas' }); const aviso = h('p', { class: 'aviso muted nao-imprimir', role: 'status' });
 
   const add = (tipo, id, rotulo, copias = 1) => { const ex = itens.find((i) => i.tipo === tipo && i.id === id); if (ex) ex.copias += copias; else itens.push({ tipo, id, rotulo, copias }); pintar(); };
   const cbP = combobox({ rotulo: 'Produto', buscar: buscarProdutos, aoEscolher: (i) => { add('produto', i.id, i.rotulo); cbP.limpar(); } });
@@ -39,8 +39,8 @@ export async function renderizar(el, { params }) {
 
   el.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Etiquetas'), h('p', null, 'Código de barras de produtos novos, QR/Code 128 de endereços. Imprima no navegador ou exporte ZPL para a Zebra.'))),
     h('div', { class: 'grid cols-2' },
-      h('section', { class: 'card stack' }, h('h2', null, 'Escolher'), cbP.el, cbE.el, campo('Formato', fm), h('label', { class: 'check' }, gerarCk, 'Gerar código interno para produtos que ainda não têm'), lista),
-      h('section', { class: 'card stack' }, h('h2', null, 'Prévia'), aviso, previa)),
+      h('section', { class: 'card stack nao-imprimir' }, h('h2', null, 'Escolher'), cbP.el, cbE.el, campo('Formato', fm), h('label', { class: 'check' }, gerarCk, 'Gerar código interno para produtos que ainda não têm'), lista),
+      h('section', { class: 'card stack' }, h('h2', { class: 'nao-imprimir' }, 'Prévia'), aviso, previa)),
     h('div', { class: 'row nao-imprimir' }, h('button', { class: 'btn primario', onclick: imprimir }, icone('printer'), 'Imprimir'), h('button', { class: 'btn', onclick: () => zpl('baixar') }, icone('download'), 'Baixar ZPL'), h('button', { class: 'btn', onclick: () => zpl('copiar') }, 'Copiar ZPL')),
     h('p', { class: 'muted nao-imprimir' }, 'Dica: na janela de impressão escolha a impressora térmica, margens "nenhuma" e escala 100%.'));
   if (params.get('produto')) { try { const p = await api.get(`/api/produtos/${params.get('produto')}`); add('produto', p.id, `${p.sku} — ${p.nome}`); } catch (e) { tratar(e); } }

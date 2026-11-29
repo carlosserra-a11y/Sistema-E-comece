@@ -35,11 +35,23 @@ function linhaOp(titulo, corpo, enviar, rotulo) {
 }
 const qtdInput = () => h('input', { type: 'number', min: 1, step: 1, inputmode: 'numeric', class: 'enorme', value: 1, 'aria-label': 'Quantidade' });
 
-function seletores() {
-  const s = { produto: null, origem: null, destino: null };
-  const cp = combobox({ rotulo: 'Produto (leia o código, SKU ou nome)', buscar: async (t) => { const r = await api.get(`/api/scan?${qs({ codigo: t })}`); return r.tipo === 'PRODUTO' ? [{ id: r.produto.id, rotulo: `${r.produto.sku} — ${r.produto.nome}`, detalhe: `${fmt.num(r.total)} un`, dados: r.produto }] : buscarProdutos(t); }, aoEscolher: (i) => { s.produto = i.dados; s.aoProduto?.(i.dados); } });
-  const ce = (rotulo, chave) => combobox({ rotulo, buscar: buscarEnderecos, aoEscolher: (i) => { s[chave] = i.dados; } });
-  return { s, cp, ce };
+function seletores({ comLote = false } = {}) {
+  const s = { produto: null, origem: null, destino: null, lote: undefined };
+  const caixaLote = h('div'); let vez = 0;
+  /** Com mais de um lote do produto no endereço, a pessoa escolhe qual. */
+  async function lotes() {
+    const g = ++vez; s.lote = undefined; limpar(caixaLote);
+    if (!comLote || !s.produto || !s.origem) return;
+    try {
+      const r = await api.get(`/api/estoque/saldos?${qs({ produto_id: s.produto.id, endereco_id: s.origem.id, por_pagina: 100 })}`);
+      if (g !== vez || r.itens.length < 2) return;
+      const sel = selecao([['', 'Escolha o lote'], ...r.itens.map((x) => [x.lote_id, `${x.lote ?? 'sem lote'}${x.validade ? ` · vence ${fmt.data(x.validade)}` : ''} · ${x.qtd} un`])], '', { onchange: () => { s.lote = sel.value === '' ? undefined : Number(sel.value); } });
+      limpar(caixaLote).append(campo('Lote', sel));
+    } catch { /* sem a lista, o servidor ainda pede o lote quando precisar */ }
+  }
+  const cp = combobox({ rotulo: 'Produto (leia o código, SKU ou nome)', buscar: async (t) => { const r = await api.get(`/api/scan?${qs({ codigo: t })}`); return r.tipo === 'PRODUTO' ? [{ id: r.produto.id, rotulo: `${r.produto.sku} — ${r.produto.nome}`, detalhe: `${fmt.num(r.total)} un`, dados: r.produto }] : buscarProdutos(t); }, aoEscolher: (i) => { s.produto = i.dados; s.aoProduto?.(i.dados); lotes(); }, aoLimpar: () => { s.produto = null; lotes(); } });
+  const ce = (rotulo, chave) => combobox({ rotulo, buscar: buscarEnderecos, aoEscolher: (i) => { s[chave] = i.dados; if (chave === 'origem') lotes(); }, aoLimpar: () => { s[chave] = null; if (chave === 'origem') lotes(); } }); // só a origem define o lote
+  return { s, cp, ce, caixaLote };
 }
 const exigir = (v, msg) => { if (!v) throw new Error(msg); return v; };
 
@@ -50,49 +62,52 @@ function fReceber(el, params) {
   const lotes = h('div', { class: 'cols-2', hidden: true }, campo('Lote', lote), campo('Validade', val));
   const sug = h('div', { class: 'chips' });
   s.aoProduto = async (p) => {
+    lote.value = ''; val.value = ''; // outro produto: o lote digitado antes não serve
     lotes.hidden = !(p.controla_lote || p.controla_validade);
     try { const r = await api.get(`/api/estoque/sugestao?${qs({ produto_id: p.id, qtd: qtd.value })}`); limpar(sug).append(h('span', { class: 'muted' }, 'Onde guardar:'), ...r.slice(0, 4).map((x) => h('button', { class: 'chip', type: 'button', title: x.motivo, onclick: () => { s.destino = { id: x.endereco_id }; dest.input.value = x.codigo; } }, x.codigo))); } catch { /* sem sugestão */ }
   };
   if (params.get('produto')) api.get(`/api/produtos/${params.get('produto')}`).then((p) => { cp.input.value = `${p.sku} — ${p.nome}`; s.produto = p; s.aoProduto(p); });
   el.append(linhaOp('Receber mercadoria', h('div', { class: 'stack' }, cp.el, dest.el, sug, campo('Quantidade', qtd), lotes, campo('Documento', doc)), async () => {
-    const r = await enviar('/api/estoque/receber', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.destino, 'Escolha o endereço.').id, qtd: Number(qtd.value), lote: lote.value || undefined, validade: val.value || undefined, documento: doc.value || undefined });
+    const r = await enviar('/api/estoque/receber', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.destino, 'Escolha o endereço.').id, qtd: Number(qtd.value), lote: lotes.hidden ? undefined : lote.value || undefined, validade: lotes.hidden ? undefined : val.value || undefined, documento: doc.value || undefined });
     return `+${r.qtd} em ${r.endereco} ✓`;
   }, 'Receber'));
 }
 
 function fTransferir(el) {
-  const { s, cp, ce } = seletores(); const enviar = emissor();
+  const { s, cp, ce, caixaLote } = seletores({ comLote: true }); const enviar = emissor();
   const o = ce('Origem (leia a etiqueta do endereço)', 'origem'); const d = ce('Destino', 'destino'); const qtd = qtdInput(); const sug = h('div', { class: 'chips' });
   s.aoProduto = async (p) => { try { const r = await api.get(`/api/estoque/sugestao?${qs({ produto_id: p.id, qtd: qtd.value })}`); limpar(sug).append(h('span', { class: 'muted' }, 'Sugestão de destino:'), ...r.slice(0, 4).map((x) => h('button', { class: 'chip', type: 'button', title: x.motivo, onclick: () => { s.destino = { id: x.endereco_id }; d.input.value = x.codigo; } }, `${x.codigo} · ${x.motivo}`))); } catch { /* ignora */ } };
-  el.append(linhaOp('Guardar / transferir (3 leituras: origem, produto, destino)', h('div', { class: 'stack' }, o.el, cp.el, d.el, sug, campo('Quantidade', qtd)), async () => {
-    const r = await enviar('/api/estoque/transferir', { produto_id: exigir(s.produto, 'Escolha o produto.').id, origem_id: exigir(s.origem, 'Escolha a origem.').id, destino_id: exigir(s.destino, 'Escolha o destino.').id, qtd: Number(qtd.value) });
+  el.append(linhaOp('Guardar / transferir (3 leituras: origem, produto, destino)', h('div', { class: 'stack' }, o.el, cp.el, caixaLote, d.el, sug, campo('Quantidade', qtd)), async () => {
+    const r = await enviar('/api/estoque/transferir', { produto_id: exigir(s.produto, 'Escolha o produto.').id, origem_id: exigir(s.origem, 'Escolha a origem.').id, destino_id: exigir(s.destino, 'Escolha o destino.').id, qtd: Number(qtd.value), lote_id: s.lote });
     return `${r.qtd} un: ${r.de} → ${r.para} ✓`;
   }, 'Transferir'));
 }
 
 function fAjustar(el) {
-  const { s, cp, ce } = seletores(); const enviar = emissor();
-  const e = ce('Endereço', 'origem'); const nova = h('input', { type: 'number', min: 0, step: 1, class: 'enorme', value: 0, 'aria-label': 'Quantidade correta' }); const motivo = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Ex.: contagem física encontrou 2 a menos' });
-  el.append(linhaOp('Ajustar quantidade', h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Informe a quantidade CORRETA no endereço. Pede uma confirmação sua e o motivo fica na auditoria.'), cp.el, e.el, campo('Quantidade correta', nova), campo('Motivo', motivo)), async () => {
-    const r = await enviar('/api/estoque/ajustar', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.origem, 'Escolha o endereço.').id, qtd_nova: Number(nova.value), motivo: motivo.value });
+  const { s, cp, ce, caixaLote } = seletores({ comLote: true }); const enviar = emissor();
+  const e = ce('Endereço', 'origem'); const nova = h('input', { type: 'number', min: 0, step: 1, class: 'enorme', placeholder: 'Quantas há de verdade', 'aria-label': 'Quantidade correta' }); const motivo = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Ex.: contagem física encontrou 2 a menos' });
+  el.append(linhaOp('Ajustar quantidade', h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Informe a quantidade CORRETA no endereço. Pede uma confirmação sua e o motivo fica na auditoria.'), cp.el, e.el, caixaLote, campo('Quantidade correta', nova), campo('Motivo', motivo)), async () => {
+    exigir(nova.value.trim() !== '', 'Informe a quantidade correta (pode ser 0).'); // campo vazio não pode zerar o estoque
+    const r = await enviar('/api/estoque/ajustar', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.origem, 'Escolha o endereço.').id, qtd_nova: Number(nova.value), motivo: motivo.value, lote_id: s.lote });
     return `Ajustado de ${r.de} para ${r.para} ✓`;
   }, 'Ajustar'));
 }
 
 function fBaixar(el) {
-  const { s, cp, ce } = seletores(); const enviar = emissor();
+  const { s, cp, ce, caixaLote } = seletores({ comLote: true }); const enviar = emissor();
   const e = ce('Endereço', 'origem'); const qtd = qtdInput(); const motivo = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Ex.: uso interno, amostra' });
-  el.append(linhaOp('Baixar (saída avulsa)', h('div', { class: 'stack' }, cp.el, e.el, campo('Quantidade', qtd), campo('Motivo', motivo)), async () => {
-    const r = await enviar('/api/estoque/baixar', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.origem, 'Escolha o endereço.').id, qtd: Number(qtd.value), motivo: motivo.value });
+  el.append(linhaOp('Baixar (saída avulsa)', h('div', { class: 'stack' }, cp.el, e.el, caixaLote, campo('Quantidade', qtd), campo('Motivo', motivo)), async () => {
+    const r = await enviar('/api/estoque/baixar', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.origem, 'Escolha o endereço.').id, qtd: Number(qtd.value), motivo: motivo.value, lote_id: s.lote });
     return `Baixa feita. Restam ${r.saldo_endereco} no endereço ✓`;
   }, 'Baixar'));
 }
 
 function fAvaria(el) {
-  const { s, cp, ce } = seletores(); const enviar = emissor();
-  const e = ce('Endereço de origem', 'origem'); const d = ce('Mover para o endereço de avaria (opcional)', 'destino'); const qtd = qtdInput(); const motivo = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Ex.: caixa molhada' });
-  el.append(linhaOp('Registrar avaria', h('div', { class: 'stack' }, cp.el, e.el, d.el, campo('Quantidade', qtd), campo('Motivo', motivo)), async () => {
-    await enviar('/api/estoque/avaria', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.origem, 'Escolha o endereço.').id, qtd: Number(qtd.value), motivo: motivo.value, destino_id: s.destino?.id });
+  const { s, cp, ce, caixaLote } = seletores({ comLote: true }); const enviar = emissor();
+  const e = ce('Endereço de origem', 'origem'); const d = ce('Mover para o endereço de avaria (opcional)', 'destino'); const qtd = qtdInput(); const motivo = h('input', { type: 'text', autocomplete: 'off', maxlength: 192, placeholder: 'Ex.: caixa molhada' });
+  el.append(linhaOp('Registrar avaria', h('div', { class: 'stack' }, cp.el, e.el, caixaLote, d.el, campo('Quantidade', qtd), campo('Motivo', motivo)), async () => {
+    exigir(!d.input.value.trim() || s.destino, 'Escolha o destino na lista ou apague o campo.'); // sem isto o que seria mudança de lugar viraria baixa
+    await enviar('/api/estoque/avaria', { produto_id: exigir(s.produto, 'Escolha o produto.').id, endereco_id: exigir(s.origem, 'Escolha o endereço.').id, qtd: Number(qtd.value), motivo: motivo.value, destino_id: s.destino?.id, lote_id: s.lote });
     return 'Avaria registrada ✓';
   }, 'Registrar avaria'));
 }
@@ -145,7 +160,7 @@ function reposicao(el) {
   carregar(alvo, () => api.get('/api/reposicao'), (t) => alvo.append(t.length ? h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Picking vazio (ou quase) com saldo na reserva.'), tabela([
     { titulo: 'Produto', render: (x) => h('span', { class: 'quebra' }, `${x.sku} — ${x.nome}`) }, { titulo: 'De (reserva)', render: (x) => h('span', { class: 'mono' }, x.origem) }, { titulo: 'Para (picking)', render: (x) => h('strong', { class: 'mono' }, x.destino) },
     { titulo: 'Agora', num: true, chave: 'atual' }, { titulo: 'Repor', num: true, chave: 'qtd' },
-    { titulo: '', render: (x) => h('button', { class: 'btn pequeno primario', onclick: async (e) => { e.currentTarget.disabled = true; try { await api.idem('/api/estoque/transferir', { produto_id: x.produto_id, origem_id: x.origem_id, destino_id: x.destino_id, qtd: x.qtd, lote_id: x.lote_id, motivo: 'Reabastecimento' }); feedback('ok', 'Reposto ✓'); renderizarReposicao(); } catch (er) { tratar(er); e.currentTarget.disabled = false; } } }, 'Repor') }], t)) : vazio('Nada para repor', 'Nenhum picking precisa de reabastecimento agora.')));
+    { titulo: '', render: (x) => h('button', { class: 'btn pequeno primario', onclick: async (e) => { const botao = e.currentTarget; botao.disabled = true; try { await api.idem('/api/estoque/transferir', { produto_id: x.produto_id, origem_id: x.origem_id, destino_id: x.destino_id, qtd: x.qtd, lote_id: x.lote_id, motivo: 'Reabastecimento' }); feedback('ok', 'Reposto ✓'); renderizarReposicao(); } catch (er) { tratar(er); botao.disabled = false; } } }, 'Repor') }], t)) : vazio('Nada para repor', 'Nenhum picking precisa de reabastecimento agora.')));
   function renderizarReposicao() { limpar(el); reposicao(el); }
   el.append(alvo);
   void enviar;

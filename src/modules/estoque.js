@@ -8,6 +8,20 @@ import { ORDEM_ROTA } from './deposito.js';
 const hojeSP = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(t));
 const QTD = I({ obrig: true, min: 1, max: 1_000_000 });
 
+/* No PostgreSQL duas operações simultâneas leem o mesmo saldo. A trava (a mesma da venda) vem ANTES de ler; a do endereço protege a capacidade. No SQLite não faz nada. */
+const travarProduto = async (db, id) => await db.travar(`venda|produto|${id}`);
+const travarEndereco = async (db, id) => await db.travar(`estoque|endereco|${id}`);
+
+/** Saldo só entra em lote que existe e é do produto. Produto que controla lote/validade não ganha saldo novo "sem lote". */
+export async function validarLoteDeEntrada(db, p, loteId, saldoAtual) {
+  if (loteId > 0) {
+    if (!await db.get('SELECT 1 FROM lotes WHERE id = ? AND produto_id = ?', loteId, p.id)) throw invalido({ lote_id: 'Lote inexistente para este produto.' });
+  } else if ((p.controla_lote || p.controla_validade) && saldoAtual === 0) {
+    const msg = 'Este produto controla lote/validade: dê a entrada pela tela Receber, informando o lote.';
+    throw invalido({ lote_id: msg }, msg);
+  }
+}
+
 async function endereco(db, id, { entrada = false } = {}) {
   const e = await db.get('SELECT e.*, z.tipo AS zona_tipo, z.vendavel FROM enderecos e JOIN zonas z ON z.id = e.zona_id WHERE e.id = ?', id);
   if (!e) throw naoEncontrado('Endereço');
@@ -76,8 +90,10 @@ async function resolverLote(db, produtoId, enderecoId, loteId) {
 export async function receber(db, ctx, bruto) {
   const d = validar(bruto, { produto_id: ID({ obrig: true }), endereco_id: ID({ obrig: true }), qtd: QTD, lote: T({ max: 40, upper: true, regex: /^[A-Z0-9][A-Z0-9._\/-]{0,39}$/, msg: 'Lote: letras, números e . _ / -' }), validade: D(), documento: T({ max: 60 }) });
   const p = await produtoAtivo(db, d.produto_id);
+  await travarProduto(db, p.id);
   const e = await endereco(db, d.endereco_id, { entrada: true });
   const loteId = await obterOuCriarLote(db, ctx, p, d.lote, d.validade);
+  await travarEndereco(db, e.id);
   await checarCapacidade(db, e, p, d.qtd);
   const mov = await mover(db, ctx, { tipo: 'ENTRADA', produto_id: p.id, endereco_id: e.id, lote_id: loteId, delta: d.qtd, documento: d.documento, motivo: 'Recebimento' });
   await auditar(db, ctx, 'ESTOQUE_ENTRADA', 'produto', p.id, { endereco: e.codigo, qtd: d.qtd, lote: d.lote ?? null });
@@ -88,9 +104,11 @@ export async function transferir(db, ctx, bruto) {
   const d = validar(bruto, { produto_id: ID({ obrig: true }), origem_id: ID({ obrig: true }), destino_id: ID({ obrig: true }), qtd: QTD, lote_id: I({ min: 0 }), motivo: T({ max: 200 }) });
   if (d.origem_id === d.destino_id) throw invalido({ destino_id: 'Origem e destino são o mesmo endereço.' });
   const p = await produtoAtivo(db, d.produto_id);
+  await travarProduto(db, p.id);
   const o = await endereco(db, d.origem_id);
   const dest = await endereco(db, d.destino_id, { entrada: true });
   const loteId = await resolverLote(db, p.id, o.id, d.lote_id);
+  await travarEndereco(db, dest.id);
   await checarCapacidade(db, dest, p, d.qtd);
   const grupo = crypto.randomUUID();
   const saida = await mover(db, ctx, { tipo: 'TRANSF_SAIDA', produto_id: p.id, endereco_id: o.id, lote_id: loteId, delta: -d.qtd, grupo, motivo: d.motivo });
@@ -102,12 +120,18 @@ export async function transferir(db, ctx, bruto) {
 export async function ajustar(db, ctx, bruto) {
   const d = validar(bruto, { produto_id: ID({ obrig: true }), endereco_id: ID({ obrig: true }), lote_id: I({ min: 0 }), qtd_nova: I({ obrig: true, min: 0, max: 1_000_000 }), motivo: T({ obrig: true, min: 5, max: 200 }) });
   const p = await produtoAtivo(db, d.produto_id);
+  await travarProduto(db, p.id);
   const e = await endereco(db, d.endereco_id);
   const loteId = await resolverLote(db, p.id, e.id, d.lote_id);
   const atual = await saldoDe(db, p.id, e.id, loteId);
   const delta = d.qtd_nova - atual;
   if (delta === 0) throw conflito('SEM_ALTERACAO', 'A quantidade informada já é a do sistema.');
-  if (delta > 0) { if (!e.ativo || e.bloqueado) throw conflito('ENDERECO_BLOQUEADO', 'Endereço indisponível para entrada.'); await checarCapacidade(db, e, p, delta); }
+  if (delta > 0) {
+    if (!e.ativo || e.bloqueado) throw conflito('ENDERECO_BLOQUEADO', 'Endereço indisponível para entrada.');
+    await validarLoteDeEntrada(db, p, loteId, atual);
+    await travarEndereco(db, e.id);
+    await checarCapacidade(db, e, p, delta);
+  }
   const mov = await mover(db, ctx, { tipo: 'AJUSTE', produto_id: p.id, endereco_id: e.id, lote_id: loteId, delta, motivo: d.motivo });
   await auditar(db, ctx, 'ESTOQUE_AJUSTE', 'produto', p.id, { endereco: e.codigo, de: atual, para: d.qtd_nova, motivo: d.motivo });
   return { movimentacao_id: mov, de: atual, para: d.qtd_nova, delta };
@@ -116,6 +140,7 @@ export async function ajustar(db, ctx, bruto) {
 export async function baixar(db, ctx, bruto) {
   const d = validar(bruto, { produto_id: ID({ obrig: true }), endereco_id: ID({ obrig: true }), lote_id: I({ min: 0 }), qtd: QTD, motivo: T({ obrig: true, min: 5, max: 200 }) });
   const p = await produtoAtivo(db, d.produto_id);
+  await travarProduto(db, p.id);
   const e = await endereco(db, d.endereco_id);
   const loteId = await resolverLote(db, p.id, e.id, d.lote_id);
   const mov = await mover(db, ctx, { tipo: 'SAIDA', produto_id: p.id, endereco_id: e.id, lote_id: loteId, delta: -d.qtd, motivo: d.motivo });
@@ -124,7 +149,7 @@ export async function baixar(db, ctx, bruto) {
 }
 
 export async function avaria(db, ctx, bruto) {
-  const d = validar(bruto, { produto_id: ID({ obrig: true }), endereco_id: ID({ obrig: true }), lote_id: I({ min: 0 }), qtd: QTD, motivo: T({ obrig: true, min: 5, max: 200 }), destino_id: ID() });
+  const d = validar(bruto, { produto_id: ID({ obrig: true }), endereco_id: ID({ obrig: true }), lote_id: I({ min: 0 }), qtd: QTD, motivo: T({ obrig: true, min: 5, max: 192 }), destino_id: ID() }); // 192: sobra para o prefixo "AVARIA: "
   if (!d.destino_id) return await baixar(db, ctx, { ...d, motivo: `AVARIA: ${d.motivo}` });
   const dest = await endereco(db, d.destino_id);
   if (dest.zona_tipo !== 'AVARIA') throw invalido({ destino_id: 'O destino precisa estar numa zona de avaria.' });
@@ -152,13 +177,14 @@ export async function sugerirGuardar(db, produtoId, qtd = 1) {
   return out.sort((a, b) => a.prioridade - b.prioridade).slice(0, 8);
 }
 
-export async function ondeEsta(db, produtoId) {
+export async function ondeEsta(db, produtoId, hoje = hojeSP(Date.now())) {
   const p = await db.get('SELECT id, sku, nome FROM produtos WHERE id = ?', produtoId);
   if (!p) throw naoEncontrado('Produto');
-  const locais = await db.all(`SELECT s.endereco_id, e.codigo, z.tipo AS zona_tipo, z.vendavel, s.lote_id, l.codigo AS lote, l.validade, s.qtd
+  const locais = await db.all(`SELECT s.endereco_id, e.codigo, z.tipo AS zona_tipo, z.vendavel, e.ativo AS endereco_ativo, e.bloqueado, s.lote_id, l.codigo AS lote, l.validade, s.qtd
     FROM saldos_por_endereco s JOIN enderecos e ON e.id = s.endereco_id JOIN zonas z ON z.id = e.zona_id LEFT JOIN lotes l ON l.id = s.lote_id
     WHERE s.produto_id = ? AND s.qtd > 0 ORDER BY (l.validade IS NULL), l.validade, ${ORDEM_ROTA}`, produtoId);
-  const vendavel = locais.filter((l) => l.vendavel).reduce((a, l) => a + l.qtd, 0);
+  // mesma regra da separação: endereço bloqueado/inativo e lote vencido não dão para vender
+  const vendavel = locais.filter((l) => l.vendavel && l.endereco_ativo && !l.bloqueado && (!l.validade || l.validade >= hoje)).reduce((a, l) => a + l.qtd, 0);
   const reservado = (await db.get("SELECT COALESCE(SUM(qtd),0) q FROM reservas WHERE produto_id = ? AND status = 'ATIVA'", produtoId)).q;
   return { produto: p, total: locais.reduce((a, l) => a + l.qtd, 0), vendavel, reservado, disponivel: vendavel - reservado, locais };
 }
