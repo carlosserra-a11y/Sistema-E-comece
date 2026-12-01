@@ -22,7 +22,10 @@ export function montarCupom(v) {
     v.cliente_documento && linha('CPF/CNPJ', v.cliente_documento),
     linha('Atendente', v.vendedor_nome),
     h('hr'),
-    v.itens.map((i) => h('div', { class: 'cupom-item' }, h('div', null, i.descricao), linha(`${i.qtd} ${i.unidade} x ${fmt.moeda(i.preco_unit_centavos)}`, fmt.moeda(i.valor_centavos)))),
+    v.itens.map((i, n) => h('div', { class: 'cupom-item' }, h('div', null, `${n + 1}. ${i.descricao}`),
+      (i.codigo || i.codigo_barras) && h('div', { class: 'cupom-codigo' }, [i.codigo && `Cód. ${i.codigo}`, i.codigo_barras && `Barras ${i.codigo_barras}`].filter(Boolean).join(' · ')),
+      linha(`${i.qtd} ${i.unidade} x ${fmt.moeda(i.preco_unit_centavos)}`, fmt.moeda(i.valor_centavos)))),
+    linha('Qtd. de itens', fmt.num(v.itens.reduce((a, i) => a + i.qtd, 0))),
     h('hr'),
     v.desconto_centavos > 0 && [linha('Subtotal', fmt.moeda(v.subtotal_centavos)), linha('Desconto', `- ${fmt.moeda(v.desconto_centavos)}`)],
     linha('TOTAL', fmt.moeda(v.valor_centavos), 'cupom-total'),
@@ -86,14 +89,24 @@ export function botaoLevouNaHora(vendaId, { perguntar = false, classe = 'btn', a
   return botao;
 }
 
-export async function abrirCupom(vendaId, { destaque = null, rotuloFechar = 'Fechar', fecharAoLer = false, aoFechar } = {}) {
+// "Imprimir sozinho ao finalizar" vale por aparelho: o computador do caixa imprime; o celular de quem só consulta pode desligar.
+const CHAVE_IMPRESSAO = 'imprimir-ao-finalizar';
+// sem escolha feita: ligado no computador, desligado em aparelho de toque (no celular a janela de impressão só atrapalha)
+const padraoImpressao = () => !matchMedia('(pointer: coarse)').matches;
+export const imprimeSozinho = () => { try { const v = localStorage.getItem(CHAVE_IMPRESSAO); return v ? v === 'sim' : padraoImpressao(); } catch { return padraoImpressao(); } };
+const gravarImpressao = (sim) => { try { localStorage.setItem(CHAVE_IMPRESSAO, sim ? 'sim' : 'nao'); } catch { /* sem armazenamento: continua ligado */ } };
+const opcaoImpressao = () => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: imprimeSozinho(), onchange: (e) => gravarImpressao(e.target.checked) }), 'Imprimir sozinho ao finalizar (neste aparelho)');
+
+export async function abrirCupom(vendaId, { destaque = null, rotuloFechar = 'Fechar', fecharAoLer = false, aoFechar, finalizou = false } = {}) {
   try {
     const v = await api.get(`/api/vendas/${vendaId}`);
     let m;
     const seguir = h('button', { class: 'btn', type: 'button', autofocus: true, onclick: () => { m.fechar(); aoFechar?.(); } }, rotuloFechar);
     // depois de marcar, o foco volta para "Próxima venda": a leitura do próximo cliente continua fechando o cupom
     const retirada = v.pode_levar_na_hora ? botaoLevouNaHora(v.id, { classe: 'btn enorme', aoMarcar: () => seguir.focus() }) : null;
-    m = modal(`${titulo(v) === 'VENDA' ? 'Venda' : 'Orçamento'} nº ${v.id}`, h('div', { class: 'stack' }, destaque, retirada, botoesCupom(v), h('div', { class: 'cupom-previa' }, montarCupom(v)), seguir));
+    m = modal(`${titulo(v) === 'VENDA' ? 'Venda' : 'Orçamento'} nº ${v.id}`, h('div', { class: 'stack' }, destaque, retirada, botoesCupom(v), finalizou ? opcaoImpressao() : null, h('div', { class: 'cupom-previa' }, montarCupom(v)), seguir));
+    // acabou de receber: o comprovante sai na impressora sem precisar tocar em nada (mesmo que já tenham passado para o próximo)
+    if (finalizou && v.status === 'CONCLUIDA' && imprimeSozinho()) setTimeout(() => imprimirCupom(v), 350);
     // o próximo cliente começa bipando: a leitura fecha o cupom e já cai na busca, sem perder o item
     if (fecharAoLer) m.el.addEventListener('keydown', (e) => { if (/^[\p{L}\p{N}]$/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.stopPropagation(); m.fechar(); aoFechar?.(); } });
   } catch (e) { tratar(e); }

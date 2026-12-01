@@ -186,6 +186,9 @@ export function zplEtiqueta(modelo, copias = 1) {
 }
 
 /** Aviso quando o módulo cai abaixo de 2 pontos (barras muito finas para leitores baratos). */
+/** As barras cabem na largura reservada? (no menor traço da impressora, um código muito longo passa da etiqueta) */
+export const cabeNaEtiqueta = (modelo) => modelo.els.every((el) => el.t !== 'barras' || geometriaBarras(el).larg <= el.w + 0.01);
+
 export function avisosEtiqueta(modelo) {
   const avisos = [];
   for (const el of modelo.els) {

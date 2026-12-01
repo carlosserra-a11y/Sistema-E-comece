@@ -46,6 +46,10 @@
   .cupom-linha span:last-child { text-align: right; white-space: nowrap; }
   .cupom-total { font-size: 15px; font-weight: 800; }
   .cupom-item { margin-bottom: 4px; }
+  .cupom-codigo { font-size: 10.5px; }
+  .venda-codigos, .venda-codigo { display: grid; gap: 1px; }
+  .venda-codigos { gap: 6px; }
+  .venda-codigo { white-space: nowrap; }
   #area-impressao { display: none; }
 
   @media (max-width: 960px) {

@@ -180,7 +180,7 @@ export async function abaVender(el, { sessao, config }) {
 
   /** Tira o foco do campo em edição para a quantidade, o preço ou o desconto digitados valerem antes de fechar a venda. */
   const confirmarCampo = () => { if (document.activeElement !== busca && document.activeElement?.matches?.('input')) document.activeElement.blur(); };
-  const concluida = (r) => { zerar(); toast(`Venda nº ${r.id} concluída ✓`, 'ok'); abrirCupom(r.id, { destaque: r.troco_centavos ? h('p', { class: 'troco' }, `Troco: ${fmt.moeda(r.troco_centavos)}`) : null, rotuloFechar: 'Próxima venda', fecharAoLer: true, aoFechar: () => busca.focus() }); verCaixa(); };
+  const concluida = (r) => { zerar(); toast(`Venda nº ${r.id} concluída ✓`, 'ok'); abrirCupom(r.id, { destaque: r.troco_centavos ? h('p', { class: 'troco' }, `Troco: ${fmt.moeda(r.troco_centavos)}`) : null, rotuloFechar: 'Próxima venda', fecharAoLer: true, finalizou: true, aoFechar: () => busca.focus() }); verCaixa(); };
 
   function pagar() {
     if (c.pendente) return toast('Há uma venda sem resposta: resolva antes de continuar.', 'aviso');

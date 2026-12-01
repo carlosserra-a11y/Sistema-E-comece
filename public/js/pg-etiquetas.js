@@ -19,7 +19,7 @@ export async function renderizar(el, { params }) {
       h('button', { class: 'btn pequeno fantasma', 'aria-label': `Remover ${it.rotulo}`, onclick: () => { itens.splice(i, 1); pintar(); } }, icone('x', 16)))) : [vazio('Nenhuma etiqueta escolhida', 'Adicione produtos ou endereços.')]));
     limpar(previa);
     for (const it of itens.slice(0, 12)) previa.append(h('img', { class: `f-${formato}`, alt: `Etiqueta de ${it.rotulo}`, width: formato.split('x')[0] * 3.78, height: formato.split('x')[1] * 3.78, src: `/api/etiquetas/svg?${qs({ tipo: it.tipo, id: it.id, formato, t: Date.now() })}`,
-      onerror: (e) => { e.target.replaceWith(h('p', { class: 'perigo-txt' }, `${it.rotulo}: sem código de barras — gere um código no produto.`)); } }));
+      onerror: (e) => { e.target.replaceWith(h('p', { class: 'perigo-txt' }, `${it.rotulo}: não deu para montar. Falta código de barras no produto ou ele é longo demais para este tamanho.`)); } }));
     aviso.textContent = itens.length > 12 ? `Mostrando as 12 primeiras de ${itens.length}.` : '';
   }
   const corpo = () => ({ formato, gerar_codigo: gerar ? 1 : 0, itens: itens.map((i) => ({ tipo: i.tipo, id: i.id, copias: i.copias })) });

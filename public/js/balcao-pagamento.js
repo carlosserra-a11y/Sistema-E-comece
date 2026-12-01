@@ -22,14 +22,14 @@ export async function mostrarPix(valor, { rotuloVoltar = 'Voltar ao pagamento', 
  * total: centavos. enviar(pagamentos, chave) grava a venda. `registro` (opcional) guarda o envio ANTES de mandar:
  * antes(pagamentos, chave), limpar() quando há resposta, incerto() quando não dá para saber se gravou.
  */
-export function abrirPagamento({ total, pixAtivo, enviar, aoConcluir, registro }) {
+export function abrirPagamento({ total, pixAtivo, enviar, aoConcluir, registro, envio }) {
   const linhas = [];
   const lista = h('div', { class: 'stack' });
   const situacao = h('p', { class: 'pagamento-situacao', role: 'status' });
   const erro = h('p', { class: 'erro', role: 'alert' });
   const concluir = h('button', { class: 'btn primario enorme', type: 'submit' }, 'Concluir venda');
   const voltar = h('button', { class: 'btn', type: 'button', onclick: () => m.fechar() }, 'Voltar');
-  let enviando = false; let m; let ultimo = null;
+  let enviando = false; let m; let ultimo = envio?.dados ?? null; // fechar a janela e tentar de novo usa a mesma chave
 
   const pagamentos = () => linhas.map((l) => ({ forma: l.forma.value, valor_centavos: centavos(l.valor.value), ...(l.forma.value === 'CREDITO' ? { parcelas: Number(l.parcelas.value) } : {}) }));
   function conta() {
@@ -76,6 +76,7 @@ export function abrirPagamento({ total, pixAtivo, enviar, aoConcluir, registro }
     enviando = true; concluir.disabled = true; voltar.disabled = true; erro.textContent = ''; concluir.textContent = 'Gravando…';
     const ps = pagamentos(); const json = JSON.stringify(ps);
     if (ultimo?.json !== json) ultimo = { json, chave: novaChave() }; // mesmo conteúdo = mesma chave: não grava duas vezes
+    envio?.gravar(ultimo);
     registro?.antes(ps, ultimo.chave);
     try {
       const r = await enviar(ps, ultimo.chave);

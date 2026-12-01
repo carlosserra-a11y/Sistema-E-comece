@@ -247,6 +247,8 @@ export async function cancelarVenda(db, ctx, id, corpo) {
 }
 
 /** Quem gerencia (ou cancela) vê todas as vendas; os demais veem as próprias e os orçamentos. */
+/** Código de barras principal do produto (o código interno do item já fica gravado na venda). */
+const barrasDe = (alias) => `(SELECT c.codigo FROM codigos_barras c WHERE c.produto_id = ${alias}.produto_id ORDER BY c.principal DESC, c.id LIMIT 1) AS codigo_barras`;
 const veTudo = (ctx) => ctx.pode('vendas.gerenciar') || ctx.pode('vendas.cancelar');
 const visivel = (ctx, v) => veTudo(ctx) || v.vendedor_id === ctx.user.id || v.status === 'ORCAMENTO';
 
@@ -254,7 +256,7 @@ export async function detalheVenda(db, ctx, id) {
   const v = await db.get(`SELECT v.*, u.nome AS vendedor_nome, uc.nome AS cancelada_por_nome, c.nome AS cliente_nome, c.telefone AS cliente_telefone, c.documento_mascarado AS cliente_documento
     FROM vendas v JOIN users u ON u.id = v.vendedor_id LEFT JOIN users uc ON uc.id = v.cancelada_por LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.id = ?`, id);
   if (!v || !visivel(ctx, v)) throw naoEncontrado('Venda');
-  const itens = await db.all('SELECT id, tipo, produto_id, servico_id, codigo, descricao, unidade, qtd, preco_tabela_centavos, preco_unit_centavos, custo_unit_centavos FROM venda_itens WHERE venda_id = ? ORDER BY id', v.id);
+  const itens = await db.all(`SELECT i.id, i.tipo, i.produto_id, i.servico_id, i.codigo, ${barrasDe('i')}, i.descricao, i.unidade, i.qtd, i.preco_tabela_centavos, i.preco_unit_centavos, i.custo_unit_centavos FROM venda_itens i WHERE i.venda_id = ? ORDER BY i.id`, v.id);
   const fin = podeFinanceiro(ctx);
   if (!ctx.pode('clientes.ver')) { delete v.cliente_nome; delete v.cliente_telefone; delete v.cliente_documento; }
   const naFila = v.status === 'CONCLUIDA' && itens.some((i) => i.tipo === 'PRODUTO') && !await db.get('SELECT 1 AS ok FROM etapas WHERE venda_id = ?', v.id);
@@ -301,6 +303,9 @@ export function registrarVendas(app, { db }) {
         (SELECT COALESCE(SUM(qtd),0) FROM venda_itens i WHERE i.venda_id = v.id) AS unidades ${from} ORDER BY v.id DESC LIMIT ? OFFSET ?`, ...args, por, offset),
     };
     if (!ctx.pode('clientes.ver')) resposta.itens = resposta.itens.map(({ cliente_nome, ...resto }) => resto);
+    const ids = resposta.itens.map((v) => v.id);
+    const linhas = ids.length ? await db.all(`SELECT i.venda_id, i.codigo, ${barrasDe('i')}, i.descricao, i.qtd FROM venda_itens i WHERE i.venda_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.venda_id, i.id`, ...ids) : [];
+    resposta.itens = resposta.itens.map((v) => ({ ...v, produtos: linhas.filter((l) => l.venda_id === v.id).map(({ venda_id, ...l }) => l) }));
     return resposta;
   });
 }

@@ -4,7 +4,7 @@ import { B, E, I, ID, T, validar } from '../validate.js';
 import { auditar, verificarCadeia } from '../security/audit.js';
 import { validarGtin, variantes } from '../barcode/gtin.js';
 import { bitsLinear, SILENCIO } from '../barcode/linear.js';
-import { FORMATOS, avisosEtiqueta, esc, etiquetaEndereco, etiquetaLote, etiquetaProduto, svgEtiqueta, zplEtiqueta } from '../barcode/etiqueta.js';
+import { FORMATOS, avisosEtiqueta, cabeNaEtiqueta, esc, etiquetaEndereco, etiquetaLote, etiquetaProduto, svgEtiqueta, zplEtiqueta } from '../barcode/etiqueta.js';
 import { ENDERECO_RE, gerarCodigoInterno } from './catalogo.js';
 import { integridade, ondeEsta } from './estoque.js';
 import { SELECT_ENDERECO } from './deposito.js';
@@ -69,6 +69,13 @@ async function modeloDe(db, item, formato) {
   throw invalido({ tipo: 'Use produto, endereco ou lote.' });
 }
 
+/** Etiqueta com as barras cortadas sai da impressora, mas nenhum leitor lê: melhor avisar antes. */
+function exigirQueCaiba(modelo, formato) {
+  if (cabeNaEtiqueta(modelo)) return;
+  const msg = `Código longo demais para a etiqueta ${formato.replace('x', ' × ')} mm: escolha um tamanho maior.`;
+  throw invalido({ formato: msg }, msg);
+}
+
 export function registrarConsultas(app, { db, cfg }) {
   const { rota } = app;
   const FORMATO = E(Object.keys(FORMATOS), { padrao: '50x30' });
@@ -78,6 +85,7 @@ export function registrarConsultas(app, { db, cfg }) {
   rota('GET', '/api/etiquetas/svg', async (ctx) => {
     const q = validar({ ...ctx.query, id: ctx.query.id, codigo_id: ctx.query.codigo_id }, { tipo: E(['produto', 'endereco', 'lote'], { obrig: true }), id: ID({ obrig: true }), codigo_id: ID(), formato: FORMATO });
     const modelo = await modeloDe(db, q, q.formato);
+    exigirQueCaiba(modelo, q.formato);
     return { _raw: true, tipo: 'image/svg+xml; charset=utf-8', headers: { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'X-Etiqueta-Avisos': encodeURIComponent(avisosEtiqueta(modelo).join(' ')) }, corpo: svgEtiqueta(modelo) };
   });
 
@@ -89,8 +97,9 @@ export function registrarConsultas(app, { db, cfg }) {
       const saida = []; const avisos = new Set(); let total = 0;
       for (const bruto of itens) {
         const it = validar(bruto, { tipo: E(['produto', 'endereco', 'lote'], { obrig: true }), id: ID({ obrig: true }), codigo_id: ID(), copias: I({ min: 1, max: 999, padrao: 1 }) });
-        if (it.tipo === 'produto' && gerar && !await db.get('SELECT 1 FROM codigos_barras WHERE produto_id = ?', it.id)) await gerarCodigoInterno(db, ctx, it.id);
+        if (it.tipo === 'produto' && gerar && ctx.pode('produtos.editar') && !await db.get('SELECT 1 FROM codigos_barras WHERE produto_id = ?', it.id)) await gerarCodigoInterno(db, ctx, it.id);
         const modelo = await modeloDe(db, it, formato);
+        exigirQueCaiba(modelo, formato);
         avisosEtiqueta(modelo).forEach((a) => avisos.add(a));
         saida.push(zplEtiqueta(modelo, it.copias));
         total += it.copias;
@@ -106,6 +115,7 @@ export function registrarConsultas(app, { db, cfg }) {
     const dados = String(ctx.query.dados ?? '').slice(0, 60);
     let bits;
     try { bits = bitsLinear(sim, dados); } catch (e) { throw invalido({ dados: e.message }); }
+    if (sim !== 'code128') { const g = validarGtin(dados); if (!g.valido) throw invalido({ dados: g.motivo }, g.motivo); } // dígito errado imprime, mas não lê
     const q = SILENCIO[sim]; const alt = 40;
     let d = '';
     for (let i = 0; i < bits.length;) { if (bits[i] !== '1') { i++; continue; } let j = i; while (j < bits.length && bits[j] === '1') j++; d += `M${i + q} 0h${j - i}v${alt}h-${j - i}z`; i = j; }

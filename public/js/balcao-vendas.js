@@ -3,6 +3,16 @@ import { h, limpar, api, carregar, estado, pode, icone, fmt, badge, qs, tratar, 
 import { abrirPagamento, pedirDados } from './balcao-pagamento.js';
 import { FORMA, SITUACAO, abrirCupom, botoesCupom, botaoLevouNaHora } from './balcao-cupom.js';
 
+/** Código e código de barras de cada produto da venda (até três; o restante aparece ao abrir). */
+function codigosDaVenda(produtos = []) {
+  const comCodigo = produtos.filter((p) => p.codigo || p.codigo_barras);
+  if (!comCodigo.length) return h('span', { class: 'muted' }, produtos.length ? 'Serviço' : '—');
+  return h('span', { class: 'venda-codigos' }, comCodigo.slice(0, 3).map((p) => h('span', { class: 'venda-codigo', title: p.descricao }, h('strong', { class: 'mono' }, p.codigo ?? '—'), p.codigo_barras && h('small', { class: 'mono muted' }, p.codigo_barras))),
+    comCodigo.length > 3 && h('small', { class: 'muted' }, `+ ${comCodigo.length - 3}: toque para ver`));
+}
+
+const enviosDeOrcamento = new Map(); // por orçamento: resposta perdida não vira "já foi concluído" sem troco nem comprovante
+
 export function abaLista(el, { config, orcamentos, dia }) {
   let q = ''; let de = dia ?? ''; let ate = dia ?? ''; let status = orcamentos ? 'ORCAMENTO' : ''; let pagina = 1;
   const alvo = h('div');
@@ -11,6 +21,7 @@ export function abaLista(el, { config, orcamentos, dia }) {
     { titulo: 'Quando', render: (v) => fmt.dataHora(v.concluida_em ?? v.criado_em) },
     { titulo: 'Cliente', render: (v) => v.cliente_nome ?? '—' },
     { titulo: 'Atendente', render: (v) => v.vendedor_nome },
+    { titulo: 'Código / barras', render: (v) => codigosDaVenda(v.produtos) },
     { titulo: orcamentos ? 'Válido até' : 'Itens', render: (v) => (orcamentos ? fmt.data(v.validade) : fmt.num(v.unidades)) },
     { titulo: 'Total', num: true, render: (v) => h('strong', null, fmt.moeda(v.valor_centavos)) },
     { titulo: 'Situação', render: (v) => badge(...SITUACAO[v.status]) },
@@ -34,7 +45,7 @@ export function abaLista(el, { config, orcamentos, dia }) {
       h('div', { class: 'lista' }, linha('Quando', fmt.dataHora(v.concluida_em ?? v.criado_em)), linha('Atendente', v.vendedor_nome), linha('Cliente', v.cliente_nome ?? '—'),
         v.status === 'ORCAMENTO' && linha('Válido até', fmt.data(v.validade)),
         v.status === 'CANCELADA' && [linha('Cancelada em', fmt.dataHora(v.cancelada_em)), linha('Por', v.cancelada_por_nome ?? '—'), linha('Motivo', v.motivo_cancelamento)]),
-      tabela([{ titulo: 'Item', render: (i) => h('span', { class: 'quebra' }, i.descricao) }, { titulo: 'Qtd', num: true, chave: 'qtd' }, { titulo: 'Unitário', num: true, render: (i) => fmt.moeda(i.preco_unit_centavos) }, { titulo: 'Valor', num: true, render: (i) => fmt.moeda(i.valor_centavos) }], v.itens, { compacta: true }),
+      tabela([{ titulo: 'Item', render: (i) => h('span', { class: 'quebra' }, i.descricao) }, { titulo: 'Código / barras', render: (i) => codigosDaVenda([i]) }, { titulo: 'Qtd', num: true, chave: 'qtd' }, { titulo: 'Unitário', num: true, render: (i) => fmt.moeda(i.preco_unit_centavos) }, { titulo: 'Valor', num: true, render: (i) => fmt.moeda(i.valor_centavos) }], v.itens, { compacta: true }),
       h('div', { class: 'lista' }, v.desconto_centavos > 0 && linha('Desconto', fmt.moeda(v.desconto_centavos)), linha('Total', fmt.moeda(v.valor_centavos)),
         v.pagamentos.map((p) => linha(`${FORMA[p.forma]}${p.parcelas > 1 ? ` em ${p.parcelas}x` : ''}`, fmt.moeda(p.valor_centavos))), v.troco_centavos > 0 && linha('Troco dado', fmt.moeda(v.troco_centavos))),
       botoesCupom(v), acoes.length ? h('div', { class: 'row' }, acoes) : null,
@@ -42,12 +53,11 @@ export function abaLista(el, { config, orcamentos, dia }) {
   }
 
   function concluir(v, atualizar) {
-    let envio = null;
     abrirPagamento({
       total: v.valor_centavos, pixAtivo: config.pix_ativo,
-      envio: { get dados() { return envio; }, gravar: (d) => { envio = d; } },
+      envio: { get dados() { return enviosDeOrcamento.get(v.id); }, gravar: (d) => { enviosDeOrcamento.set(v.id, d); } },
       enviar: (pagamentos, chave) => api.idem(`/api/vendas/${v.id}/concluir`, { pagamentos }, chave),
-      aoConcluir: (r) => { atualizar(); toast(`Venda nº ${r.id} concluída ✓`, 'ok'); abrirCupom(r.id); },
+      aoConcluir: (r) => { atualizar(); toast(`Venda nº ${r.id} concluída ✓`, 'ok'); abrirCupom(r.id, { finalizou: true }); },
     });
   }
 

@@ -31,7 +31,7 @@ export async function renderizar(el) {
   // ---------------------------------------------------------------- aba 1: produtos sem código
   const abaFaltando = h('div', { class: 'stack' });
   let linhas = []; let pagina = 1; let total = 0; let carregando = false;
-  const marcados = new Set();
+  const marcados = new Map(); // id -> linha: o que foi marcado numa página continua valendo nas outras
 
   async function gerarUm(l) {
     const r = await api.post(`/api/produtos/${l.id}/codigos/gerar`, {});
@@ -44,7 +44,7 @@ export async function renderizar(el) {
       const r = await api.get(`/api/produtos?${qs({ sem_codigo: 1, pagina, por_pagina: POR_PAGINA })}`);
       total = r.total;
       const gerados = linhas.filter((l) => l.codigo); // os que acabaram de ganhar código continuam na tela para imprimir
-      linhas = [...gerados, ...r.itens.filter((p) => !gerados.some((g) => g.id === p.id)).map((p) => ({ id: p.id, sku: p.sku, nome: p.nome, saldo: p.saldo_total, codigo: null, copias: Math.max(1, Math.min(99, p.saldo_total || 1)) }))];
+      linhas = [...gerados, ...r.itens.filter((p) => !gerados.some((g) => g.id === p.id)).map((p) => marcados.get(p.id) ?? { id: p.id, sku: p.sku, nome: p.nome, saldo: p.saldo_total, codigo: null, copias: Math.max(1, Math.min(99, p.saldo_total || 1)) })];
     } catch (e) { tratar(e); }
     carregando = false; pintarFaltando();
   }
@@ -57,14 +57,14 @@ export async function renderizar(el) {
     try {
       const r = await api.post('/api/codigos/gerar-faltantes', { confirmar: 1 });
       const mapa = new Map(r.gerados.map((g) => [g.produto_id, g.codigo]));
-      for (const l of linhas) if (mapa.has(l.id)) { l.codigo = mapa.get(l.id); marcados.add(l.id); }
+      for (const l of linhas) if (mapa.has(l.id)) { l.codigo = mapa.get(l.id); marcados.set(l.id, l); }
       toast(`${r.total} código(s) gerado(s). Os produtos ficaram marcados para imprimir.`, 'ok', 6000);
       await carregar();
     } catch (e) { tratar(e); }
   }
 
   async function imprimirMarcados() {
-    const alvo = linhas.filter((l) => marcados.has(l.id));
+    const alvo = [...marcados.values()];
     if (!alvo.length) return toast('Marque os produtos que você quer imprimir.', 'aviso');
     if (!pode('produtos.editar') && alvo.some((l) => !l.codigo)) return toast('Há produtos sem código: peça a quem pode editar produtos para gerar.', 'aviso', 7000);
     try { for (const l of alvo) if (!l.codigo) await gerarUm(l); } catch (e) { return tratar(e); }
@@ -74,7 +74,7 @@ export async function renderizar(el) {
   }
 
   function linha(l) {
-    const marca = h('input', { type: 'checkbox', checked: marcados.has(l.id), 'aria-label': `Marcar ${l.sku}`, onchange: (e) => { if (e.target.checked) marcados.add(l.id); else marcados.delete(l.id); pintarFaltando(); } });
+    const marca = h('input', { type: 'checkbox', checked: marcados.has(l.id), 'aria-label': `Marcar ${l.sku}`, onchange: (e) => { if (e.target.checked) marcados.set(l.id, l); else marcados.delete(l.id); pintarFaltando(); } });
     const copias = h('input', { type: 'number', min: 1, max: 999, value: l.copias, class: 'copias', 'aria-label': `Cópias de ${l.sku}`, onchange: (e) => { l.copias = Math.max(1, Number(e.target.value) || 1); } });
     const acao = l.codigo
       ? h('button', { class: 'btn pequeno', onclick: () => imprimir(Array.from({ length: l.copias }, () => urlProduto(l.id))) }, icone('printer', 16), 'Imprimir')
@@ -86,7 +86,7 @@ export async function renderizar(el) {
   function pintarFaltando() {
     limpar(abaFaltando);
     const semCodigo = linhas.filter((l) => !l.codigo).length;
-    const todos = h('input', { type: 'checkbox', 'aria-label': 'Marcar todos', checked: linhas.length > 0 && linhas.every((l) => marcados.has(l.id)), onchange: (e) => { for (const l of linhas) { if (e.target.checked) marcados.add(l.id); else marcados.delete(l.id); } pintarFaltando(); } });
+    const todos = h('input', { type: 'checkbox', 'aria-label': 'Marcar todos', checked: linhas.length > 0 && linhas.every((l) => marcados.has(l.id)), onchange: (e) => { for (const l of linhas) { if (e.target.checked) marcados.set(l.id, l); else marcados.delete(l.id); } pintarFaltando(); } });
     abaFaltando.append(
       h('div', { class: 'row' }, badge(`${total} produto(s) sem código`, total ? 'aviso' : 'ok'), h('span', { class: 'grow' }),
         h('div', { class: 'campo' }, fm), h('button', { class: 'btn', 'data-requer': 'produtos.editar', onclick: gerarTodos }, icone('barcode', 18), 'Gerar códigos de todos'), h('button', { class: 'btn primario', onclick: imprimirMarcados }, icone('printer', 18), `Imprimir marcados (${marcados.size})`)),

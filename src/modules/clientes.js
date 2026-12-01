@@ -55,7 +55,8 @@ export function registrarClientes(app, { cfg, db }) {
     if (q) {
       const digitos = q.replace(/\D/g, '');
       const porDoc = (digitos.length === 11 || digitos.length === 14) && cpfCnpjValido(digitos) ? hmacHex(cfg.hmacKey, `cliente|${digitos}`) : null;
-      onde.push(`(busca LIKE ? ESCAPE '\\'${porDoc ? ' OR documento_hmac = ?' : ''})`); args.push(`%${escaparLike(q)}%`, ...(porDoc ? [porDoc] : []));
+      const termo = /^[\d\s().+-]+$/.test(q) && digitos.length >= 4 ? digitos : q; // telefone digitado com traço ou parênteses
+      onde.push(`(busca LIKE ? ESCAPE '\\'${porDoc ? ' OR documento_hmac = ?' : ''})`); args.push(`%${escaparLike(termo)}%`, ...(porDoc ? [porDoc] : []));
     }
     const filtro = onde.join(' AND ');
     return {

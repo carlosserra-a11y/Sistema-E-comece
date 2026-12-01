@@ -115,3 +115,31 @@ test('cota de códigos esgotada: o código de entrada ainda válido continua uti
   assert.equal(r.status, 200, r.texto);
   assert.equal((await c.post('/api/login/codigo', { codigo: codigoDoEmail(sis, meu) })).data.estagio, 'COMPLETA');
 }));
+
+test('as vendas mostram o código e o código de barras de cada produto, na lista e no detalhe', async () => await com(async (sis, c) => {
+  const p = await novoProduto(c, { preco_centavos: 1000, gerar_codigo: 1 });
+  const [e1] = await criarEnderecos(c, 'PICKING');
+  await receber(c, p.id, e1.id, 3);
+  assert.equal((await c.idem('/api/caixa/abrir', { abertura_centavos: 0 })).status, 201);
+  const venda = await c.idem('/api/vendas', { itens: [{ tipo: 'PRODUTO', id: p.id, qtd: 1 }], pagamentos: [{ forma: 'PIX', valor_centavos: 1000 }], valor_esperado_centavos: 1000 });
+  assert.equal(venda.status, 201, venda.texto);
+  const barras = p.codigos[0].codigo;
+  const [naLista] = (await c.get('/api/vendas')).data.itens;
+  assert.deepEqual(naLista.produtos.map((x) => [x.codigo, x.codigo_barras]), [[p.sku, barras]]);
+  const [item] = (await c.get(`/api/vendas/${venda.data.id}`)).data.itens;
+  assert.deepEqual([item.codigo, item.codigo_barras], [p.sku, barras]);
+}));
+
+test('cliente é achado pelo telefone digitado com traço ou parênteses', async () => await com(async (sis, c) => {
+  assert.equal((await c.post('/api/clientes', { nome: 'Cliente Exemplo', telefone: '(96) 98888-1234' })).status, 201);
+  for (const q of ['98888-1234', '(96) 98888-1234', '988881234']) assert.equal((await c.get(`/api/clientes?q=${encodeURIComponent(q)}`)).data.total, 1, q);
+}));
+
+test('código que não seria lido é recusado: dígito verificador errado ou longo demais para a etiqueta', async () => await com(async (sis, c) => {
+  assert.equal((await c.get('/api/barcode.svg?sim=ean13&dados=4006381333931')).status, 200);
+  assert.equal((await c.get('/api/barcode.svg?sim=ean13&dados=4006381333932')).status, 422);
+  const longo = await novoProduto(c, { codigo_barras: 'ABCDEFGHIJ-ABCDEFGHIJ-ABCDEFGHIJ' });
+  const pequena = await c.get(`/api/etiquetas/svg?tipo=produto&id=${longo.id}&formato=40x25`);
+  assert.equal(pequena.status, 422, pequena.texto.slice(0, 200));
+  assert.equal((await c.get(`/api/etiquetas/svg?tipo=produto&id=${longo.id}&formato=100x150`)).status, 200);
+}));
