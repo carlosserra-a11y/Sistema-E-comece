@@ -34,16 +34,21 @@ export async function relatorio(db, ctx, query) {
   const porDia = await db.all(`SELECT ${diaSql} AS dia, COUNT(*) AS vendas, SUM(v.valor_centavos) AS valor FROM vendas v WHERE ${onde} GROUP BY 1 ORDER BY 1`, p.ini, p.fim);
   const vendas = n(t.vendas); const valor = n(t.valor);
   const custo = itens.reduce((a, i) => a + n(i.custo), 0);
+  // devoluções contam no dia em que aconteceram; só o que voltou ao estoque devolve custo (avaria é perda)
+  const dev = await db.get('SELECT COUNT(*) AS qtd, COALESCE(SUM(valor_centavos),0) AS valor FROM devolucoes WHERE ts >= ? AND ts < ?', p.ini, p.fim);
+  const custoVoltou = n((await db.get("SELECT COALESCE(SUM(di.qtd * vi.custo_unit_centavos),0) AS c FROM devolucao_itens di JOIN devolucoes d ON d.id = di.devolucao_id JOIN venda_itens vi ON vi.id = di.venda_item_id WHERE di.destino = 'ESTOQUE' AND d.ts >= ? AND d.ts < ?", p.ini, p.fim)).c);
+  const devolvido = n(dev.valor);
   return {
     de: p.de, ate: p.ate, vendas, subtotal_centavos: n(t.subtotal), desconto_centavos: n(t.desconto), valor_centavos: valor,
     ticket_medio_centavos: vendas ? Math.round(valor / vendas) : 0,
+    devolucoes: { qtd: n(dev.qtd), valor_centavos: devolvido }, valor_liquido_centavos: valor - devolvido,
     canceladas: { qtd: n(canceladas.qtd), valor_centavos: n(canceladas.valor) },
     por_forma: porForma.map((x) => ({ forma: x.forma, vendas: n(x.vendas), valor_centavos: n(x.valor) })),
     por_vendedor: porVendedor.map((x) => ({ id: x.id, nome: x.nome, vendas: n(x.vendas), valor_centavos: n(x.valor) })),
     mais_vendidos: itens.slice(0, 20).map((x) => ({ tipo: x.tipo, descricao: x.descricao, qtd: n(x.qtd), valor_centavos: n(x.valor) })),
     por_dia: porDia.map((x) => ({ dia: x.dia, vendas: n(x.vendas), valor_centavos: n(x.valor) })),
     // custo e margem só para quem tem o financeiro (o desconto sai da margem)
-    ...(podeFinanceiro(ctx) ? { custo_total_centavos: custo, margem_centavos: valor - custo } : {}),
+    ...(podeFinanceiro(ctx) ? { custo_total_centavos: custo - custoVoltou, margem_centavos: valor - devolvido - (custo - custoVoltou) } : {}),
   };
 }
 
@@ -57,8 +62,11 @@ export async function integridadeVendas(db) {
   const vendidos = await db.all("SELECT i.venda_id AS id, i.produto_id, v.status, SUM(i.qtd) AS qtd FROM venda_itens i JOIN vendas v ON v.id = i.venda_id WHERE i.tipo = 'PRODUTO' AND v.status IN ('CONCLUIDA','CANCELADA') GROUP BY i.venda_id, i.produto_id, v.status");
   const baixas = await db.all("SELECT grupo, produto_id, SUM(delta) AS soma FROM movimentacoes_estoque WHERE grupo LIKE 'venda-%' GROUP BY grupo, produto_id");
   const mapa = new Map(baixas.map((b) => [`${b.grupo}|${b.produto_id}`, Number(b.soma)]));
+  const voltas = await db.all('SELECT d.venda_id AS id, vi.produto_id, SUM(di.qtd) AS qtd FROM devolucao_itens di JOIN devolucoes d ON d.id = di.devolucao_id JOIN venda_itens vi ON vi.id = di.venda_item_id GROUP BY d.venda_id, vi.produto_id');
+  const voltou = new Map(voltas.map((x) => [`${x.id}|${x.produto_id}`, Number(x.qtd)]));
+  await add('SELECT v.id FROM vendas v JOIN devolucoes d ON d.venda_id = v.id GROUP BY v.id, v.valor_centavos HAVING SUM(d.valor_centavos) > v.valor_centavos', 'devolveu mais do que foi pago');
   for (const x of vendidos) {
-    const esperado = x.status === 'CONCLUIDA' ? -Number(x.qtd) : 0;
+    const esperado = x.status === 'CONCLUIDA' ? -(Number(x.qtd) - (voltou.get(`${x.id}|${x.produto_id}`) ?? 0)) : 0;
     if ((mapa.get(`venda-${x.id}|${x.produto_id}`) ?? 0) !== esperado) problemas.push(`venda ${x.id}: estoque do produto ${x.produto_id} não bate`);
   }
   return { ok: problemas.length === 0, problemas: problemas.slice(0, 50) };

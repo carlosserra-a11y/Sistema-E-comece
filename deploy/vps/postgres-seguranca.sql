@@ -24,6 +24,9 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_wms;
 REVOKE UPDATE, DELETE, TRUNCATE ON auditoria, movimentacoes_estoque FROM app_wms;
 -- Dinheiro registrado no balcão: pagamentos e movimentos de caixa só entram; vendas e caixas nunca são apagados.
 REVOKE UPDATE, DELETE, TRUNCATE ON venda_pagamentos, caixa_movimentos, etapas, pedido_etapas FROM app_wms;
+REVOKE UPDATE, DELETE, TRUNCATE ON devolucoes, devolucao_itens, devolucao_pagamentos FROM app_wms;
+REVOKE DELETE, TRUNCATE ON notas_fiscais, config_fiscal FROM app_wms;
+REVOKE DELETE, TRUNCATE ON config_maquininha, cobrancas_maquininha FROM app_wms;
 REVOKE DELETE, TRUNCATE ON vendas, venda_itens, caixas FROM app_wms;
 
 -- Tabelas e sequências criadas depois (por migrations futuras) já nascem com as permissões do app.

@@ -129,7 +129,8 @@ export function registrarConsultas(app, { db, cfg }) {
     const gerencia = ctx.pode('vendas.gerenciar');
     if (!gerencia && !ctx.pode('vendas.registrar')) return null;
     const r = await db.get(`SELECT COUNT(*) AS n, COALESCE(SUM(valor_centavos),0) AS v FROM vendas WHERE status = 'CONCLUIDA' AND concluida_em >= ?${gerencia ? '' : ' AND vendedor_id = ?'}`, inicioDoDia(diaDaLoja(ctx.agora())), ...(gerencia ? [] : [ctx.user.id]));
-    return { quantidade: Number(r.n), valor_centavos: Number(r.v), minhas: !gerencia };
+    const d = await db.get(`SELECT COALESCE(SUM(d.valor_centavos),0) AS v FROM devolucoes d JOIN vendas x ON x.id = d.venda_id WHERE d.ts >= ?${gerencia ? '' : ' AND x.vendedor_id = ?'}`, inicioDoDia(diaDaLoja(ctx.agora())), ...(gerencia ? [] : [ctx.user.id]));
+    return { quantidade: Number(r.n), valor_centavos: Number(r.v) - Number(d.v), minhas: !gerencia };
   }
 
   // Caixa que ficou aberto de um dia para o outro: quem gerencia vê todos; quem vende, só o próprio.
@@ -147,6 +148,8 @@ export function registrarConsultas(app, { db, cfg }) {
     const linhas = await db.all(`SELECT concluida_em, valor_centavos FROM vendas WHERE status = 'CONCLUIDA' AND concluida_em >= ?${gerencia ? '' : ' AND vendedor_id = ?'}`, inicioDoDia(dias[0]), ...(gerencia ? [] : [ctx.user.id]));
     const soma = new Map(dias.map((d) => [d, { dia: d, quantidade: 0, valor_centavos: 0 }]));
     for (const l of linhas) { const x = soma.get(diaDaLoja(Number(l.concluida_em))); if (x) { x.quantidade++; x.valor_centavos += Number(l.valor_centavos); } }
+    const voltas = await db.all(`SELECT d.ts, d.valor_centavos FROM devolucoes d JOIN vendas x ON x.id = d.venda_id WHERE d.ts >= ?${gerencia ? '' : ' AND x.vendedor_id = ?'}`, inicioDoDia(dias[0]), ...(gerencia ? [] : [ctx.user.id]));
+    for (const l of voltas) { const x = soma.get(diaDaLoja(Number(l.ts))); if (x) x.valor_centavos -= Number(l.valor_centavos); }
     return [...soma.values()];
   }
 

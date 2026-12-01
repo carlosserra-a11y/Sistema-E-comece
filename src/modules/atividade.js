@@ -34,6 +34,7 @@ export async function atividade(db, ctx, query) {
   for (const l of await db.all('SELECT user_id, etapa, COUNT(*) AS c FROM pedido_etapas WHERE ts >= ? AND ts < ? GROUP BY user_id, etapa', p.ini, p.fim)) if (de(l.user_id)) de(l.user_id)[campo[l.etapa]] += n(l.c);
   for (const l of await db.all("SELECT user_id, COUNT(*) AS c FROM auditoria WHERE acao = 'PEDIDO_ENVIADO' AND ts >= ? AND ts < ? GROUP BY user_id", p.ini, p.fim)) if (de(l.user_id)) de(l.user_id).expedicoes += n(l.c);
   for (const l of await db.all("SELECT vendedor_id, COUNT(*) AS c, SUM(valor_centavos) AS v FROM vendas WHERE status = 'CONCLUIDA' AND concluida_em >= ? AND concluida_em < ? GROUP BY vendedor_id", p.ini, p.fim)) if (de(l.vendedor_id)) Object.assign(de(l.vendedor_id), { vendas: n(l.c), valor_centavos: n(l.v) });
+  for (const l of await db.all('SELECT x.vendedor_id, SUM(d.valor_centavos) AS v FROM devolucoes d JOIN vendas x ON x.id = d.venda_id WHERE d.ts >= ? AND d.ts < ? GROUP BY x.vendedor_id', p.ini, p.fim)) if (de(l.vendedor_id)) de(l.vendedor_id).valor_centavos -= n(l.v);
   for (const c of await db.all("SELECT id, aberto_por, aberto_em FROM caixas WHERE status = 'ABERTO'")) if (de(c.aberto_por)) de(c.aberto_por).caixa_aberto = { id: c.id, desde: c.aberto_em };
 
   const eventos = [];

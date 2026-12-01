@@ -18,8 +18,9 @@ export function abaRelatorios(el) {
   const ler = () => {
     link.setAttribute('href', `/api/relatorios/vendas.csv?${qs({ de, ate })}`);
     return carregar(alvo, () => api.get(`/api/relatorios/vendas?${qs({ de, ate })}`), (d) => alvo.append(h('div', { class: 'grid bento' },
-      kpi('Vendido', fmt.moeda(d.valor_centavos), `${fmt.num(d.vendas)} venda(s)`),
+      kpi('Vendido (bruto)', fmt.moeda(d.valor_centavos), `${fmt.num(d.vendas)} venda(s)`),
       kpi('Ticket médio', fmt.moeda(d.ticket_medio_centavos)),
+      kpi('Devoluções', fmt.moeda(d.devolucoes.valor_centavos), `${d.devolucoes.qtd} no período · líquido ${fmt.moeda(d.valor_liquido_centavos)}`),
       kpi('Descontos', fmt.moeda(d.desconto_centavos), `${d.canceladas.qtd} cancelada(s): ${fmt.moeda(d.canceladas.valor_centavos)}`),
       d.margem_centavos === undefined ? kpi('Subtotal', fmt.moeda(d.subtotal_centavos)) : kpi('Margem estimada', fmt.moeda(d.margem_centavos), `custo ${fmt.moeda(d.custo_total_centavos)}`),
       bloco('Por forma de pagamento', [{ titulo: 'Forma', render: (x) => FORMA[x.forma] }, { titulo: 'Vendas', num: true, chave: 'vendas' }, { titulo: 'Valor', num: true, render: (x) => fmt.moeda(x.valor_centavos) }], d.por_forma),

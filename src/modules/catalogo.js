@@ -18,6 +18,7 @@ const ESPEC = {
   descricao: T({ max: 2000 }), marca: T({ max: 80 }), categoria: T({ max: 80 }),
   unidade: E(['UN', 'CX', 'KG', 'PC', 'PAR', 'LT', 'MT'], { padrao: 'UN' }),
   ncm: T({ regex: /^\d{8}$/, msg: 'NCM tem 8 dígitos.' }),
+  cfop: T({ regex: /^\d{4}$/, msg: 'CFOP tem 4 dígitos.' }), csosn: T({ regex: /^\d{3}$/, msg: 'CSOSN tem 3 dígitos.' }), origem: I({ max: 8 }), cest: T({ regex: /^\d{7}$/, msg: 'CEST tem 7 dígitos.' }),
   custo_centavos: I({ max: 100_000_000_00, padrao: 0 }), preco_centavos: I({ max: 100_000_000_00, padrao: 0 }),
   peso_g: I({ max: 1_000_000, padrao: 0 }), comp_mm: I({ max: 100_000, padrao: 0 }), larg_mm: I({ max: 100_000, padrao: 0 }), alt_mm: I({ max: 100_000, padrao: 0 }),
   estoque_min: I({ max: 10_000_000, padrao: 0 }), estoque_max: I({ max: 10_000_000, padrao: 0 }), ponto_pedido: I({ max: 10_000_000, padrao: 0 }),

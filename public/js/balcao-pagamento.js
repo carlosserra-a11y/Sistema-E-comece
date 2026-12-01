@@ -1,6 +1,7 @@
 // Janela de pagamento: uma ou várias formas, troco na hora, QR do Pix e envio à prova de duplo clique.
-import { h, limpar, api, ApiError, icone, fmt, modal, campo, toast, copiar, centavos, reais, selecao, svgDataUrl, novaChave, feedback } from './core.js';
+import { h, limpar, api, ApiError, icone, fmt, modal, campo, toast, copiar, centavos, reais, selecao, svgDataUrl, novaChave, feedback, confirmar } from './core.js';
 import { FORMA } from './balcao-cupom.js';
+import { cobrarNaMaquininha } from './balcao-maquininha.js';
 
 const TROCO_MAXIMO = 2_000_00; // o mesmo limite do servidor
 
@@ -28,10 +29,22 @@ export function abrirPagamento({ total, pixAtivo, enviar, aoConcluir, registro, 
   const situacao = h('p', { class: 'pagamento-situacao', role: 'status' });
   const erro = h('p', { class: 'erro', role: 'alert' });
   const concluir = h('button', { class: 'btn primario enorme', type: 'submit' }, 'Concluir venda');
-  const voltar = h('button', { class: 'btn', type: 'button', onclick: () => m.fechar() }, 'Voltar');
+  const voltar = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    // cartão já debitado: voltar deixa o dinheiro do cliente sem venda (fica na aba Maquininha para reaproveitar ou estornar)
+    if (linhas.some((l) => l.cobranca) && !await confirmar('Voltar com o cartão já cobrado?', 'O cartão do cliente já foi debitado. Se voltar, a cobrança fica na aba Maquininha: use-a em uma venda do mesmo valor ou estorne.', { perigo: true, rotulo: 'Voltar mesmo assim' })) return;
+    m.fechar();
+  } }, 'Voltar');
   let enviando = false; let m; let ultimo = envio?.dados ?? null; // fechar a janela e tentar de novo usa a mesma chave
+  let maquininha = false; // só aparece "Cobrar na maquininha" se o dono configurou a maquininha
+  const soltas = h('div', { class: 'stack' }); // cartões já aprovados que ainda não pagaram nenhuma venda
+  api.get('/api/maquininha/status').then(async (s) => {
+    maquininha = !!s.configurado; linhas.forEach((l) => l.extras());
+    if (!maquininha) return;
+    const { itens } = await api.get('/api/maquininha/cobrancas?soltas=1');
+    soltas.append(itens.filter((c) => c.valor_centavos <= total).map((c) => h('button', { class: 'btn', type: 'button', onclick: (e) => { e.currentTarget.remove(); adicionar(c.forma, c); } }, `Usar cartão já aprovado: ${fmt.moeda(c.valor_centavos)} (${FORMA[c.forma]}${c.parcelas > 1 ? ` ${c.parcelas}x` : ''})`)));
+  }).catch(() => {});
 
-  const pagamentos = () => linhas.map((l) => ({ forma: l.forma.value, valor_centavos: centavos(l.valor.value), ...(l.forma.value === 'CREDITO' ? { parcelas: Number(l.parcelas.value) } : {}) }));
+  const pagamentos = () => linhas.map((l) => ({ forma: l.forma.value, valor_centavos: centavos(l.valor.value), ...(l.forma.value === 'CREDITO' ? { parcelas: Number(l.parcelas.value) } : {}), ...(l.cobranca ? { cobranca_id: l.cobranca.id } : {}) }));
   function conta() {
     const ps = pagamentos();
     const invalido = ps.some((p) => p.valor_centavos <= 0);
@@ -49,24 +62,48 @@ export function abrirPagamento({ total, pixAtivo, enviar, aoConcluir, registro, 
     limpar(lista).append(linhas.map((l) => l.el));
     conta();
   }
-  function adicionar(forma) {
+  function adicionar(forma, aprovada = null) {
     const resta = Math.max(0, total - pagamentos().reduce((a, p) => a + Math.max(0, p.valor_centavos), 0));
     const l = {};
     l.forma = selecao(Object.entries(FORMA), forma, { 'aria-label': 'Forma de pagamento', onchange: () => { mostrarExtras(); conta(); } });
     l.valor = h('input', { type: 'text', inputmode: 'decimal', class: 'valor-pagamento', 'aria-label': forma === 'DINHEIRO' ? 'Valor recebido em dinheiro' : 'Valor', value: reais(resta || total), oninput: conta, onfocus: (e) => e.target.select() });
     l.parcelas = selecao(Array.from({ length: 12 }, (_, i) => [i + 1, `${i + 1}x`]), 1, { 'aria-label': 'Parcelas' });
     const pix = h('button', { class: 'btn pequeno', type: 'button', onclick: () => { const v = centavos(l.valor.value); if (v > 0) mostrarPix(v); } }, 'Mostrar QR Pix');
-    const mostrarExtras = () => { l.parcelas.hidden = l.forma.value !== 'CREDITO'; pix.hidden = !(pixAtivo && l.forma.value === 'PIX'); };
-    l.el = h('div', { class: 'linha-pagamento' }, l.forma, l.valor, l.parcelas, pix,
-      h('button', { class: 'btn icone fantasma', type: 'button', 'aria-label': 'Remover pagamento', onclick: () => { linhas.splice(linhas.indexOf(l), 1); desenhar(); } }, icone('x', 18)));
+    // cartão passado pela maquininha do sistema: a venda só aceita a linha com a cobrança aprovada
+    const cartao = h('button', { class: 'btn pequeno', type: 'button', onclick: async () => {
+      const v = centavos(l.valor.value);
+      if (v <= 0) return;
+      // nunca cobra mais do que falta pagar: a venda recusaria o excesso e o cartão já estaria debitado
+      const faltaSemEsta = total - linhas.filter((x) => x !== l).reduce((a, x) => a + Math.max(0, centavos(x.valor.value)), 0);
+      if (v > faltaSemEsta) { toast(`O valor passa do que falta receber (${fmt.moeda(Math.max(0, faltaSemEsta))}). Corrija antes de cobrar no cartão.`, 'erro', 6000); return; }
+      cartao.disabled = true;
+      const c = await cobrarNaMaquininha({ forma: l.forma.value, valor_centavos: v, parcelas: l.forma.value === 'CREDITO' ? Number(l.parcelas.value) : 1 });
+      cartao.disabled = false;
+      if (c) fixar(c);
+    } }, 'Cobrar na maquininha');
+    // linha com cartão já aprovado: trava forma, valor e parcelas (a venda só aceita exatamente o que foi cobrado)
+    const fixar = (c) => {
+      l.cobranca = c;
+      for (const bloqueado of [l.forma, l.valor, l.parcelas]) bloqueado.disabled = true;
+      remover.disabled = true; remover.title = 'Já cobrado na maquininha. Para desfazer, estorne na aba Maquininha.';
+      mostrarExtras(); conta();
+    };
+    const aprovado = h('span', { class: 'badge ok' }, '✓ aprovado na maquininha');
+    const remover = h('button', { class: 'btn icone fantasma', type: 'button', 'aria-label': 'Remover pagamento', onclick: () => { linhas.splice(linhas.indexOf(l), 1); desenhar(); } }, icone('x', 18));
+    const mostrarExtras = () => {
+      l.parcelas.hidden = l.forma.value !== 'CREDITO'; pix.hidden = !(pixAtivo && l.forma.value === 'PIX');
+      cartao.hidden = !(maquininha && !l.cobranca && (l.forma.value === 'DEBITO' || l.forma.value === 'CREDITO')); aprovado.hidden = !l.cobranca;
+    };
+    l.extras = mostrarExtras;
+    l.el = h('div', { class: 'linha-pagamento' }, l.forma, l.valor, l.parcelas, pix, cartao, aprovado, remover);
     mostrarExtras();
     linhas.push(l); desenhar();
-    l.valor.focus();
+    if (aprovada) { l.forma.value = aprovada.forma; l.valor.value = reais(aprovada.valor_centavos); l.parcelas.value = aprovada.parcelas; fixar(aprovada); } else l.valor.focus();
   }
 
   const botoes = h('div', { class: 'formas' }, Object.entries(FORMA).map(([id, rotulo]) => h('button', { class: 'btn', type: 'button', 'data-forma': id, onclick: () => {
     // um toque troca a forma quando só há uma linha; com valor faltando, acrescenta outra
-    if (linhas.length && conta().falta <= 0) { linhas.length = 0; }
+    if (linhas.length && conta().falta <= 0 && !linhas.some((l) => l.cobranca)) { linhas.length = 0; }
     adicionar(id);
   } }, rotulo)));
 
@@ -92,9 +129,9 @@ export function abrirPagamento({ total, pixAtivo, enviar, aoConcluir, registro, 
       erro.textContent = semResposta ? 'Sem resposta do servidor: não sei se foi gravado. Toque em "Concluir venda" de novo (não duplica) ou confira na aba Vendas.' : [x.message, ...Object.values(x.campos ?? {}).filter((c) => c !== x.message)].join(' ');
       if (x.code === 'PRECO_MUDOU') { m.fechar(); toast(`${x.message} Use "Atualizar preços".`, 'erro', 8000); }
     } finally { enviando = false; voltar.disabled = false; concluir.textContent = 'Concluir venda'; conta(); }
-  } }, h('p', { class: 'muted' }, 'Total a receber'), h('p', null, h('strong', { class: 'total-grande' }, fmt.moeda(total))), botoes, lista, situacao, erro, concluir,
+  } }, h('p', { class: 'muted' }, 'Total a receber'), h('p', null, h('strong', { class: 'total-grande' }, fmt.moeda(total))), botoes, soltas, lista, situacao, erro, concluir,
   voltar);
-  m = modal('Receber pagamento', form, { largo: true, podeFechar: () => !enviando });
+  m = modal('Receber pagamento', form, { largo: true, podeFechar: () => !enviando && !linhas.some((l) => l.cobranca) });
   desenhar();
   return m;
 }

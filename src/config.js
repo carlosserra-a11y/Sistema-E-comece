@@ -31,6 +31,8 @@ export function loadConfig(overrides = {}) {
   const doArquivo = fs.existsSync(arquivo) ? parseEnv(fs.readFileSync(arquivo, 'utf8')) : {};
   const env = { ...doArquivo, ...process.env, ...overrides };
   const prod = env.NODE_ENV === 'production';
+  // servidores falsos dos testes (Focus NFe e Mercado Pago): só valem em produção desligada E apontando para a própria máquina
+  const baseLocal = (v) => (!prod && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(v ?? '') ? v.replace(/\/$/, '') : null);
   const port = Number(env.PORT ?? 3000);
   const host = env.HOST || '127.0.0.1';
   const publicOrigin = (env.PUBLIC_ORIGIN || '').replace(/\/$/, '');
@@ -83,6 +85,10 @@ export function loadConfig(overrides = {}) {
       pollMin: Number(env.ML_POLL_MIN ?? 10),
       esperar: null,
     },
+    // Focus NFe (nota fiscal): hosts fixos (proteção contra SSRF). Só fora de produção dá para apontar para um servidor falso nos testes.
+    fiscal: { base: baseLocal(env.FOCUS_API_BASE) },
+    // Mercado Pago (maquininha Point): host fixo; só fora de produção dá para apontar para um servidor falso nos testes.
+    maquininha: { base: baseLocal(env.MP_API_BASE) ?? 'https://api.mercadopago.com' },
     // E-mail do código de confirmação. SMTP (ex.: Gmail com senha de app) em produção; "memoria" só em testes/desenvolvimento.
     email: {
       transporte: !prod && env.EMAIL_TRANSPORTE === 'memoria' ? 'memoria' : 'smtp',

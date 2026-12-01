@@ -120,7 +120,7 @@
   .chip[aria-pressed="true"] { background: color-mix(in oklch, var(--accent) 20%, transparent); border-color: var(--accent); color: var(--text); }
 
   .abas { display: flex; gap: var(--s-1); border-bottom: 1px solid var(--border); overflow-x: auto; }
-  .abas button { min-height: 44px; padding: 0 var(--s-4); background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .abas button { flex: none; min-height: 44px; padding: 0 var(--s-4); background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; cursor: pointer; white-space: nowrap; }
   .abas button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 
   .overlay { position: fixed; inset: 0; z-index: 50; background: oklch(0 0 0 / 0.55); display: flex; justify-content: flex-end; animation: fade var(--dur) var(--ease); }

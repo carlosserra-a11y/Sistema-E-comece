@@ -50,6 +50,10 @@
   .venda-codigos, .venda-codigo { display: grid; gap: 1px; }
   .venda-codigos { gap: 6px; }
   .venda-codigo { white-space: nowrap; }
+  .guia-passos { margin: 0; padding-inline-start: 1.4em; display: grid; gap: var(--s-3); }
+  .itens-devolucao { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+  .itens-devolucao li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); padding-bottom: var(--s-3); border-bottom: 1px solid var(--border); }
+  .itens-devolucao li > div { display: grid; min-width: 180px; }
   #area-impressao { display: none; }
 
   @media (max-width: 960px) {

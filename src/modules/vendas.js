@@ -10,6 +10,9 @@ import { podeFinanceiro } from '../permissoes.js';
 import { ORDEM_ROTA } from './deposito.js';
 import { mover } from './estoque.js';
 import { disponivelDe } from './pedidos.js';
+import { devolucoesDaVenda, devolvidoPorItem, foiEntregue } from './devolucoes.js';
+import { notaAtiva, notasDaVenda } from './fiscal.js';
+import { cobrancasDaVenda, vincularCobrancas } from './maquininha.js';
 import { FORMAS, TROCO_MAXIMO, VALOR_MAXIMO, caixaAberto, dadosDaLoja, diaDaLoja, exigirCaixaAberto, inicioDoDia, lerConfig, podeMarcarRetirada, resumoCaixa, somarDias, travarCaixa } from './vendas-base.js';
 
 const MAX_ITENS = 100;
@@ -61,7 +64,8 @@ async function totalizar(db, ctx, itens, d) {
 export function conferirPagamentos(brutos, total) {
   if (!Array.isArray(brutos) || !brutos.length) throw invalido({ pagamentos: 'Informe como o cliente pagou.' }, 'Informe como o cliente pagou.');
   if (brutos.length > 8) throw invalido({ pagamentos: 'Máximo de 8 formas de pagamento.' });
-  const lista = brutos.map((b) => validar(b, { forma: E(FORMAS, { obrig: true }), valor_centavos: I({ obrig: true, min: 1, max: VALOR_MAXIMO }), parcelas: I({ min: 1, max: 24, padrao: 1 }) }));
+  const lista = brutos.map((b) => validar(b, { forma: E(FORMAS, { obrig: true }), valor_centavos: I({ obrig: true, min: 1, max: VALOR_MAXIMO }), parcelas: I({ min: 1, max: 24, padrao: 1 }), cobranca_id: ID() }));
+  if (lista.some((p) => p.cobranca_id && p.forma !== 'DEBITO' && p.forma !== 'CREDITO')) throw invalido({ pagamentos: 'Só débito e crédito vêm da maquininha.' });
   const soma = lista.reduce((a, p) => a + p.valor_centavos, 0);
   const dinheiro = lista.filter((p) => p.forma === 'DINHEIRO').reduce((a, p) => a + p.valor_centavos, 0);
   if (soma < total) throw conflito('PAGAMENTO_INSUFICIENTE', `Faltam ${emReais(total - soma)}.`);
@@ -140,6 +144,7 @@ export async function vender(db, ctx, corpo) {
     const id = await db.insert("INSERT INTO vendas (status, cliente_id, vendedor_id, caixa_id, subtotal_centavos, desconto_centavos, valor_centavos, troco_centavos, observacao, criado_em, concluida_em) VALUES ('CONCLUIDA',?,?,?,?,?,?,?,?,?,?)", clienteId, ctx.user.id, caixa.id, subtotal, desconto, total, troco, d.observacao ?? null, t, t);
     await inserirItens(db, id, itens);
     await inserirPagamentos(db, id, pagamentos);
+    await vincularCobrancas(db, ctx, id, pagamentos);
     await baixarEstoque(db, ctx, id, itens);
     await auditar(db, ctx, 'VENDA_CONCLUIDA', 'venda', id, { valor_centavos: total, desconto_centavos: desconto, itens: itens.length });
     return { id, valor_centavos: total, troco_centavos: troco };
@@ -184,6 +189,7 @@ export async function concluirOrcamento(db, ctx, id, corpo) {
     const { pagamentos, troco } = conferirPagamentos(corpo.pagamentos, v.valor_centavos);
     await db.run("UPDATE vendas SET status = 'CONCLUIDA', vendedor_id = ?, caixa_id = ?, troco_centavos = ?, concluida_em = ? WHERE id = ?", ctx.user.id, caixa.id, troco, ctx.agora(), v.id);
     await inserirPagamentos(db, v.id, pagamentos);
+    await vincularCobrancas(db, ctx, v.id, pagamentos);
     await baixarEstoque(db, ctx, v.id, itens);
     await auditar(db, ctx, 'ORCAMENTO_CONCLUIDO', 'venda', v.id, { valor_centavos: v.valor_centavos });
     return { id: v.id, valor_centavos: v.valor_centavos, troco_centavos: troco };
@@ -213,6 +219,8 @@ export async function cancelarVenda(db, ctx, id, corpo) {
     for (const c of [...new Set([previa.caixa_id, meu?.id].filter(Boolean))].sort((a, b) => a - b)) await db.travar(`caixa|${c}`);
     const v = await vendaTravada(db, id);
     if (v.status !== 'CONCLUIDA') throw conflito('STATUS', 'Esta venda já foi cancelada.');
+    if (await db.get('SELECT 1 AS ok FROM devolucoes WHERE venda_id = ?', v.id)) throw conflito('TEM_DEVOLUCAO', 'Esta venda já tem devolução: devolva os itens que faltam em vez de cancelar.');
+    if (await notaAtiva(db, v.id)) throw conflito('NOTA_ATIVA', 'Esta venda tem nota fiscal: cancele a nota antes de cancelar a venda.');
     const dinheiro = Number((await db.get("SELECT COALESCE(SUM(valor_centavos),0) q FROM venda_pagamentos WHERE venda_id = ? AND forma = 'DINHEIRO'", v.id)).q);
     const original = await travarCaixa(db, v.caixa_id);
     let gaveta = null; // de qual gaveta o dinheiro tem de sair
@@ -242,7 +250,11 @@ export async function cancelarVenda(db, ctx, id, corpo) {
     await db.run("UPDATE vendas SET status = 'CANCELADA', cancelada_em = ?, cancelada_por = ?, motivo_cancelamento = ? WHERE id = ?", ctx.agora(), ctx.user.id, d.motivo, v.id);
     await auditar(db, ctx, 'VENDA_CANCELADA', 'venda', v.id, { motivo: d.motivo, valor_centavos: v.valor_centavos });
     const eletronico = await db.all("SELECT forma, valor_centavos FROM venda_pagamentos WHERE venda_id = ? AND forma <> 'DINHEIRO'", v.id);
-    return { id: v.id, devolver_dinheiro_centavos: dinheiro, gaveta, estornar_fora: eletronico, devolver };
+    // o cartão passado pela maquininha do sistema se estorna pelo sistema; o resto continua manual
+    const cartoes = await db.all("SELECT id, forma, valor_centavos FROM cobrancas_maquininha WHERE venda_id = ? AND status = 'APROVADA' ORDER BY id", v.id);
+    const restante = [...eletronico];
+    for (const c of cartoes) { const i = restante.findIndex((p) => p.forma === c.forma && Number(p.valor_centavos) === Number(c.valor_centavos)); if (i >= 0) restante.splice(i, 1); }
+    return { id: v.id, devolver_dinheiro_centavos: dinheiro, gaveta, estornar_fora: restante, maquininha: cartoes, devolver };
   });
 }
 
@@ -260,10 +272,15 @@ export async function detalheVenda(db, ctx, id) {
   const fin = podeFinanceiro(ctx);
   if (!ctx.pode('clientes.ver')) { delete v.cliente_nome; delete v.cliente_telefone; delete v.cliente_documento; }
   const naFila = v.status === 'CONCLUIDA' && itens.some((i) => i.tipo === 'PRODUTO') && !await db.get('SELECT 1 AS ok FROM etapas WHERE venda_id = ?', v.id);
+  const voltou = await devolvidoPorItem(db, v.id);
+  const devolucoes = await devolucoesDaVenda(db, v.id);
   return {
     ...v,
     pode_levar_na_hora: naFila && podeMarcarRetirada(ctx, v),
-    itens: itens.map(({ custo_unit_centavos: custo, ...i }) => ({ ...i, valor_centavos: i.qtd * i.preco_unit_centavos, ...(fin ? { custo_unit_centavos: custo } : {}) })),
+    pode_devolver: v.status === 'CONCLUIDA' && ctx.pode('vendas.cancelar') && itens.some((i) => i.qtd > (voltou.get(i.id) ?? 0)) && await foiEntregue(db, v.id),
+    notas: await notasDaVenda(db, v.id), cobrancas: await cobrancasDaVenda(db, v.id),
+    devolucoes, devolvido_centavos: devolucoes.reduce((a, d) => a + Number(d.valor_centavos), 0),
+    itens: itens.map(({ custo_unit_centavos: custo, ...i }) => ({ ...i, qtd_devolvida: voltou.get(i.id) ?? 0, valor_centavos: i.qtd * i.preco_unit_centavos, ...(fin ? { custo_unit_centavos: custo } : {}) })),
     pagamentos: await db.all('SELECT forma, valor_centavos, parcelas FROM venda_pagamentos WHERE venda_id = ? ORDER BY id', v.id),
     loja: await dadosDaLoja(db), cupom_rodape: (await lerConfig(db)).cupom_rodape,
   };
@@ -305,7 +322,8 @@ export function registrarVendas(app, { db }) {
     if (!ctx.pode('clientes.ver')) resposta.itens = resposta.itens.map(({ cliente_nome, ...resto }) => resto);
     const ids = resposta.itens.map((v) => v.id);
     const linhas = ids.length ? await db.all(`SELECT i.venda_id, i.codigo, ${barrasDe('i')}, i.descricao, i.qtd FROM venda_itens i WHERE i.venda_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.venda_id, i.id`, ...ids) : [];
-    resposta.itens = resposta.itens.map((v) => ({ ...v, produtos: linhas.filter((l) => l.venda_id === v.id).map(({ venda_id, ...l }) => l) }));
+    const devolvidos = new Map((ids.length ? await db.all(`SELECT venda_id, SUM(valor_centavos) AS v FROM devolucoes WHERE venda_id IN (${ids.map(() => '?').join(',')}) GROUP BY venda_id`, ...ids) : []).map((d) => [d.venda_id, Number(d.v)]));
+    resposta.itens = resposta.itens.map((v) => ({ ...v, devolvido_centavos: devolvidos.get(v.id) ?? 0, tem_devolucao: devolvidos.has(v.id), produtos: linhas.filter((l) => l.venda_id === v.id).map(({ venda_id, ...l }) => l) }));
     return resposta;
   });
 }

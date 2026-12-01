@@ -11,6 +11,9 @@ const ESPEC = {
   telefone: T({ max: 30, regex: /^[0-9()+\-\s]{8,30}$/, msg: 'Telefone inválido (use DDD + número).' }),
   email: T({ max: 160, regex: /^[^\s@]+@[^\s@]+\.[^\s@]+$/, msg: 'E-mail inválido.' }),
   endereco: T({ max: 200 }), observacoes: T({ max: 1000 }),
+  // endereço separado: a NF-e exige rua, número, bairro, município, UF e CEP
+  end_logradouro: T({ max: 120 }), end_numero: T({ max: 20 }), end_bairro: T({ max: 80 }), end_municipio: T({ max: 80 }),
+  end_uf: T({ upper: true, regex: /^[A-Z]{2}$/, msg: 'Use a sigla do estado (2 letras).' }), end_cep: T({ regex: /^\d{5}-?\d{3}$/, msg: 'CEP tem 8 dígitos.' }),
 };
 const publico = (c) => { const { documento_enc, documento_hmac, busca, ...resto } = c; return resto; };
 
@@ -35,13 +38,13 @@ export function registrarClientes(app, { cfg, db }) {
       if (hmac && (await db.get('SELECT id FROM clientes WHERE documento_hmac = ? AND id IS DISTINCT FROM ?', hmac, id ?? null))) throw conflito('DOCUMENTO_DUPLICADO', 'Já existe um cliente com este CPF/CNPJ.');
       const atual = id ? await um(db, id) : null; // campo de documento em branco na edição mantém o que já estava
       const busca = normalizarTexto(`${d.nome} ${(d.telefone ?? '').replace(/\D/g, '')}`);
-      const campos = [d.nome, busca, doc ? cifrar(cfg.fieldKey, doc) : atual?.documento_enc ?? null, doc ? hmac : atual?.documento_hmac ?? null, doc ? '*'.repeat(doc.length - 2) + doc.slice(-2) : atual?.documento_mascarado ?? null, d.telefone ?? null, d.email ?? null, d.endereco ?? null, d.observacoes ?? null];
+      const campos = [d.nome, busca, doc ? cifrar(cfg.fieldKey, doc) : atual?.documento_enc ?? null, doc ? hmac : atual?.documento_hmac ?? null, doc ? '*'.repeat(doc.length - 2) + doc.slice(-2) : atual?.documento_mascarado ?? null, d.telefone ?? null, d.email ?? null, d.endereco ?? null, d.observacoes ?? null, d.end_logradouro ?? null, d.end_numero ?? null, d.end_bairro ?? null, d.end_municipio ?? null, d.end_uf ?? null, d.end_cep ?? null];
       if (!id) {
-        const novo = await db.insert('INSERT INTO clientes (nome, busca, documento_enc, documento_hmac, documento_mascarado, telefone, email, endereco, observacoes, criado_em, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)', ...campos, t, t);
+        const novo = await db.insert('INSERT INTO clientes (nome, busca, documento_enc, documento_hmac, documento_mascarado, telefone, email, endereco, observacoes, end_logradouro, end_numero, end_bairro, end_municipio, end_uf, end_cep, criado_em, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', ...campos, t, t);
         await auditar(db, ctx, 'CLIENTE_CRIADO', 'cliente', novo);
         return novo;
       }
-      const r = await db.run('UPDATE clientes SET nome=?, busca=?, documento_enc=?, documento_hmac=?, documento_mascarado=?, telefone=?, email=?, endereco=?, observacoes=?, versao=versao+1, atualizado_em=? WHERE id=? AND versao=?', ...campos, t, id, d.versao);
+      const r = await db.run('UPDATE clientes SET nome=?, busca=?, documento_enc=?, documento_hmac=?, documento_mascarado=?, telefone=?, email=?, endereco=?, observacoes=?, end_logradouro=?, end_numero=?, end_bairro=?, end_municipio=?, end_uf=?, end_cep=?, versao=versao+1, atualizado_em=? WHERE id=? AND versao=?', ...campos, t, id, d.versao);
       if (!r.changes) throw conflito('VERSAO', 'Este cliente foi alterado em outra tela. Recarregue.');
       await auditar(db, ctx, 'CLIENTE_ALTERADO', 'cliente', id);
       return id;

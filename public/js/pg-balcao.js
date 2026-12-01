@@ -4,14 +4,18 @@ import { abaVender } from './balcao-venda.js';
 import { abaLista } from './balcao-vendas.js';
 import { abaCaixa } from './balcao-caixa.js';
 import { abaRelatorios, abaServicos, abaAjustes } from './balcao-gestao.js';
+import { abaFiscal } from './balcao-fiscal.js';
+import { abaMaquininha } from './balcao-maquininha.js';
 
 const ABAS = [
   ['vender', 'Vender', 'vendas.registrar'],
   ['vendas', 'Vendas', 'vendas.registrar,vendas.gerenciar,vendas.cancelar'],
   ['orcamentos', 'Orçamentos', 'vendas.registrar'],
   ['caixa', 'Caixa', 'vendas.registrar,vendas.gerenciar,vendas.cancelar'],
+  ['maquininha', 'Maquininha', 'vendas.registrar,vendas.gerenciar,vendas.cancelar'],
   ['relatorios', 'Relatórios', 'vendas.gerenciar'],
   ['servicos', 'Serviços', 'servicos.editar'],
+  ['fiscal', 'Nota fiscal', 'vendas.configurar'],
   ['ajustes', 'Ajustes', 'vendas.configurar'],
 ];
 
@@ -25,7 +29,7 @@ export async function renderizar(el, { params, sessao }) {
     const liberadas = ABAS.filter(([, , perm]) => pode(perm)).map(([id]) => id);
     const inicial = liberadas.includes(params.get('aba')) ? params.get('aba') : liberadas[0];
     let dia = /^\d{4}-\d{2}-\d{2}$/.test(params.get('dia') ?? '') ? params.get('dia') : null; // veio do gráfico do Início: filtra na primeira abertura
-    const montar = { vender: abaVender, vendas: (e, o) => { const filtro = dia; dia = null; return abaLista(e, { ...o, orcamentos: false, dia: filtro }); }, orcamentos: (e, o) => abaLista(e, { ...o, orcamentos: true }), caixa: abaCaixa, relatorios: abaRelatorios, servicos: abaServicos, ajustes: abaAjustes };
+    const montar = { vender: abaVender, vendas: (e, o) => { const filtro = dia; dia = null; return abaLista(e, { ...o, orcamentos: false, dia: filtro }); }, orcamentos: (e, o) => abaLista(e, { ...o, orcamentos: true }), caixa: abaCaixa, maquininha: abaMaquininha, relatorios: abaRelatorios, servicos: abaServicos, fiscal: abaFiscal, ajustes: abaAjustes };
     const trocar = async (id) => {
       const g = ++geracao;
       sair?.(); sair = null;

@@ -7,6 +7,10 @@ export const CAMPOS_CLIENTE = [['nome', 'Nome ou razão social', 'texto', { max:
   ['documento', 'CPF / CNPJ (opcional)', 'texto', { max: 20, inputmode: 'numeric', ajuda: 'Guardado criptografado; a lista mostra só os 2 últimos dígitos.' }],
   ['email', 'E-mail', 'texto', { max: 160 }], ['endereco', 'Endereço', 'texto', { max: 200 }], ['observacoes', 'Observações', 'area', { max: 1000 }]];
 
+/** Endereço separado, exigido na NF-e. Fica só na tela de clientes: a venda no balcão não pede. */
+export const CAMPOS_ENDERECO_NFE = [['end_logradouro', 'Rua (para NF-e)', 'texto', { max: 120 }], ['end_numero', 'Número', 'texto', { max: 20 }], ['end_bairro', 'Bairro', 'texto', { max: 80 }],
+  ['end_municipio', 'Município', 'texto', { max: 80 }], ['end_uf', 'UF', 'texto', { max: 2 }], ['end_cep', 'CEP', 'texto', { max: 9, inputmode: 'numeric' }]];
+
 export async function renderizar(el) {
   let q = ''; let ativo = '1'; let pagina = 1; const alvo = h('div');
   const busca = h('input', { type: 'search', placeholder: 'Nome, telefone ou CPF/CNPJ completo', 'aria-label': 'Buscar cliente' });
@@ -21,7 +25,7 @@ export async function renderizar(el) {
   }
   function editar(c) {
     let g;
-    const f = formulario(CAMPOS_CLIENTE, { ...c, documento: '' }, async (v) => {
+    const f = formulario([...CAMPOS_CLIENTE, ...CAMPOS_ENDERECO_NFE], { ...c, documento: '' }, async (v) => {
       try { if (c) await api.put(`/api/clientes/${c.id}`, { ...v, versao: c.versao }); else await api.post('/api/clientes', v); g.fechar(); toast('Cliente salvo.', 'ok'); ler(); }
       catch (e) { if (e instanceof ApiError && e.campos) f.erros(e.campos); tratar(e); }
     }, { perm: 'clientes.editar' });
