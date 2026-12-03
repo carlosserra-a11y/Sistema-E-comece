@@ -31,6 +31,17 @@ const PASSOS = [
   ['Teste e virada para produção', 'Com o ambiente em Homologação, emita uma nota numa venda de teste. Quando autorizar, troque para Produção.'],
 ];
 
+// Reforma tributária: o sistema ainda não envia IBS/CBS (a Focus NFe não publicou os campos do Simples Nacional).
+const INICIO_IBS_CBS = '2027-03-01';
+
+function avisoIbsCbs() {
+  const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Belem' }).format(new Date());
+  const valendo = hoje >= INICIO_IBS_CBS;
+  return h('section', { class: 'card stack' }, h('h3', null, 'Reforma tributária: IBS e CBS'),
+    h('p', { class: valendo ? 'perigo-txt' : 'aviso-txt' }, `O sistema ainda NÃO envia IBS e CBS na nota. Pelas fontes consultadas em dezembro de 2026, o Simples Nacional ${valendo ? 'é obrigado a informá-los desde' : 'passa a ser obrigado a informá-los a partir de'} 01/03/2027.`),
+    h('p', { class: 'muted' }, 'Confirme a data com o contador e pergunte à Focus NFe quando os campos do Simples Nacional estarão disponíveis na API. Depois disso o sistema precisa ser atualizado.'));
+}
+
 /** Aba "Nota fiscal": passo a passo do credenciamento, configuração e o que ainda falta cadastrar. */
 export function abaFiscal(el) {
   const ler = () => carregar(el, () => Promise.all([api.get('/api/fiscal/config'), api.get('/api/fiscal/pendencias')]), ([config, pend]) => el.append(...desenhar(config, pend, ler)));
@@ -54,6 +65,7 @@ function desenhar(config, pend, recarregar) {
       h('p', { class: 'muted' }, 'A nota é emitida pela Focus NFe, que fala com a SEFAZ. Só o dono vê esta aba. O sistema envia os dados da venda e guarda o resultado de cada nota.'),
       h('ol', { class: 'guia-passos' }, PASSOS.map(([t, d]) => h('li', null, h('strong', null, t), h('span', { class: 'muted' }, ` ${d}`)))),
       h('a', { class: 'btn', href: 'https://focusnfe.com.br', target: '_blank', rel: 'noopener noreferrer' }, 'Abrir o site da Focus NFe')),
+    avisoIbsCbs(),
     h('section', { class: 'card stack' }, h('h3', null, 'O que ainda falta cadastrar'),
       faltas.length || semNcm.length ? [
         faltas.length ? h('ul', { class: 'stack' }, faltas) : null,
@@ -104,7 +116,7 @@ export function blocoNota(v) {
       const [rotulo, tom] = SITUACAO_NOTA[n.status] ?? [n.status, 'aviso'];
       raiz.append(h('div', { class: 'stack' },
         h('div', { class: 'row' }, h('strong', { class: 'grow' }, `${MODELO[n.modelo]}${n.numero ? ` nº ${n.numero}` : ''}${n.serie ? ` · série ${n.serie}` : ''}`), badge(rotulo, tom)),
-        n.mensagem && n.status !== 'AUTORIZADA' ? h('small', { class: n.status === 'PROCESSANDO' ? 'muted' : 'erro-txt' }, n.mensagem) : null,
+        n.mensagem && n.status !== 'AUTORIZADA' ? h('small', { class: n.status === 'PROCESSANDO' ? 'muted' : 'perigo-txt' }, n.mensagem) : null,
         n.chave ? h('small', { class: 'muted mono quebra' }, n.chave) : null,
         h('div', { class: 'row' },
           n.status === 'AUTORIZADA' && n.danfe_url ? h('a', { class: 'btn primario', href: n.danfe_url, target: '_blank', rel: 'noopener noreferrer' }, icone('printer', 18), 'Abrir DANFE') : null,
